@@ -592,7 +592,7 @@ int main(int n, char** v) {
         if (uiMudou() || (imgNova && !apagada)) { imgNova = false; mostrar(); }
         if (apagarDepois && !painelEscuro()) { apagarDepois = false; telaApagarOutra(); }
         if (preparo) { ultimoToque = agora(); preparo = uiPreparo(); }
-        const bool wifi = uiWifi() | uiReceber();
+        const bool wifi = uiWifi() | uiCelular() | uiReceber();
         const bool capas = uiCapas();
         if (jogosNovos.exchange(false) && !uiJogosMudaram()) jogosNovos = true;
         int esp = uiEspera();

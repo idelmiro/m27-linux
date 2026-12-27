@@ -1,6 +1,7 @@
 # Mudanças
 
 ## 2.0
+- Novo: **Internet do celular** pelo cabo USB-C (START, Sistema). O console vira uma placa de rede para o Android, que compartilha a internet em "Tethering por Ethernet". Serve para as capas, sem adaptador Wi-Fi nem hub. Provado com um Motorola Edge 30 Neo. Enquanto está ligada, o terminal serial do cabo sai; ADB e pasta dos jogos continuam.
 - Novo: sistema **Ports**, para programas feitos para o console. Cada um é uma pasta e um arquivo `.port`.
 - Saiu o menu da primeira versão, que abria quando o launcher fechava com erro ou com SELECT na partida. Agora o launcher reabre sozinho.
 - Saíram o kernel e a tela de recuperação do fabricante. O modo de recuperação abre este mesmo sistema.

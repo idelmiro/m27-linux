@@ -9,10 +9,11 @@ static std::vector<Falta> faltas;
 static int faltaCapas, faltaArtes;
 static int64_t baixaPediu;  // o m27-capas leva um instante para dar o primeiro sinal
 
+static bool uiCapasAberta() { return capasOpen; }
 static void capasContar() { faltas = capasFaltam(faltaCapas, faltaArtes); }
-static void capasAbrir() { capasOpen = true; baixa = baixaLer(); wifi = wifiLer(); if (!baixa.ativa) capasContar(); }
+static void capasAbrir() { capasOpen = true; baixa = baixaLer(); wifi = wifiLer(); cel = celularLer(); if (!baixa.ativa) capasContar(); }
 static bool capasAtiva() { return baixa.ativa || (baixaPediu && agora() - baixaPediu < 3000); }
-static bool capasPode() { return !capasAtiva() && !faltas.empty() && wifi.estado == "ligado"; }
+static bool capasPode() { return !capasAtiva() && !faltas.empty() && temRede(); }
 static void capasKey(Tecla k) {
     switch (k) {
         case K_A:
@@ -77,6 +78,6 @@ static void drawCapas(Canvas& c) {
     }
     if (faltas.empty()) { texto(T("Todos os jogos já têm capa e arte de fundo."), 19, th.text, 2); return; }
     texto(F("Ainda faltam %d capas e %d artes de fundo.", faltaCapas, faltaArtes), 19, th.text, 2);
-    if (wifi.estado != "ligado") texto(T("Para baixar, conecte o Wi-Fi em START, Sistema, Wi-Fi."), 19, 0xFFFFB36B, 2);
+    if (!temRede()) texto(T("Para baixar, conecte o Wi-Fi ou a internet do celular em START, Sistema."), 19, 0xFFFFB36B, 2);
     texto(T("As imagens vêm do LaunchBox Games Database e são achadas pelo nome do arquivo do jogo. As que você já tem não são trocadas."), 17, th.text2, 4);
 }

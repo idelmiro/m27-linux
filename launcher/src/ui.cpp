@@ -22,11 +22,11 @@ static const float TILE = 184, GAP_X = 14, GAP_Y = 20, GRID_TOP = 134, GRID_X0 =
 static const char* const ORDENS[3] = {"Nome", "Mais jogados", "Recentes"};
 static const int APAGAR[4] = {0, 2, 5, 10};
 
-enum { M_INFO, M_CONTROLS, M_HOMESTYLE, M_THEME, M_FILTER, M_BRIGHT, M_VOLUME, M_SCREEN, M_CONTINUE, M_TRANSITION, M_RESCAN, M_REBOOT, M_OFF, M_LEDS, M_LANG, M_SPEAKER, M_HZ, M_WIFI, M_RECEIVE, M_CAPAS,
+enum { M_INFO, M_CONTROLS, M_HOMESTYLE, M_THEME, M_FILTER, M_BRIGHT, M_VOLUME, M_SCREEN, M_CONTINUE, M_TRANSITION, M_RESCAN, M_REBOOT, M_OFF, M_LEDS, M_LANG, M_SPEAKER, M_HZ, M_WIFI, M_RECEIVE, M_CAPAS, M_CEL,
        G_LOOK = 100, G_GAMES, G_SYS, G_POWER };
 static const std::vector<int> MENU_MAIN = {M_VOLUME, M_BRIGHT, G_LOOK, G_GAMES, G_SYS, M_CONTROLS, G_POWER};
 static const std::vector<int> MENU_GROUPS[4] = {
-    {M_THEME, M_HOMESTYLE, M_TRANSITION}, {M_RECEIVE, M_CONTINUE, M_HZ, M_FILTER, M_CAPAS, M_RESCAN}, {M_WIFI, M_LANG, M_SPEAKER, M_LEDS, M_SCREEN, M_INFO}, {M_REBOOT, M_OFF}};
+    {M_THEME, M_HOMESTYLE, M_TRANSITION}, {M_RECEIVE, M_CONTINUE, M_HZ, M_FILTER, M_CAPAS, M_RESCAN}, {M_WIFI, M_CEL, M_LANG, M_SPEAKER, M_LEDS, M_SCREEN, M_INFO}, {M_REBOOT, M_OFF}};
 static const char* const GROUP_NAMES[4] = {"Aparência", "Jogos", "Sistema", "Desligar"};
 
 // ---- estado da tela
@@ -506,11 +506,40 @@ bool uiWifi() {
     return true;
 }
 
+// ---- internet do celular pelo cabo
+static bool celOpen;
+static bool uiCapasAberta();
+static Celular cel;
+static bool temRede() { return wifi.estado == "ligado" || cel.estado == "ligado"; }
+static void celularTrocar() {
+    const bool liga = !celularQuer();
+    if (!celularPor(liga)) toast(T("Não foi possível gravar no cartão."));
+}
+static void celularKey(Tecla k) {
+    switch (k) {
+        case K_A: celularTrocar(); break;
+        case K_B: celOpen = false; break;
+        case K_START: celOpen = menuOpen = false; break;
+        default: return;
+    }
+    invalidate();
+}
+bool uiCelular() {
+    if (!celOpen && !recebeOpen && !uiCapasAberta() && !(menuOpen && menuGroup == G_SYS - G_LOOK)) return false;
+    static int64_t leu;
+    if (agora() - leu < 400) return true;
+    leu = agora();
+    const Celular n = celularLer();
+    if (n.estado != cel.estado || n.ip != cel.ip) { cel = n; invalidate(); }
+    return true;
+}
+
 // ---- receber jogos pela rede
 static void recebeAbrir() {
     recebeOpen = true;
     recebeParar = 0;
     wifi = wifiLer();
+    cel = celularLer();
     recebeVivo = receberAbrir();
     chegada = Chegada();
 }
@@ -593,6 +622,7 @@ static void activate(int item) {
         case M_INFO: info = infoSistema(battery, charging, (int)todos().size(), (int)listarSistemas(false).size()); infoOpen = true; break;
         case M_CONTROLS: controlsOpen = true; break;
         case M_WIFI: wifiAbrir(); break;
+        case M_CEL: cel = celularLer(); celOpen = true; break;
         case M_RECEIVE: recebeAbrir(); break;
         case M_CAPAS: capasAbrir(); break;
         case M_RESCAN: menuOpen = false; uiAtualizar(); toast(jogosTxt((int)todos().size())); break;
@@ -617,7 +647,7 @@ static void menuKey(Tecla k) {
         case K_CIMA: nextItem(-1); break;
         case K_BAIXO: nextItem(1); break;
         case K_ESQ: if (menuSel < G_LOOK) adjust(menuSel, -1); break;
-        case K_DIR: if (menuSel == M_WIFI || menuSel == M_RECEIVE || menuSel == M_CAPAS) activate(menuSel); else if (menuSel >= G_LOOK) enterGroup(menuSel); else adjust(menuSel, 1); break;
+        case K_DIR: if (menuSel == M_WIFI || menuSel == M_CEL || menuSel == M_RECEIVE || menuSel == M_CAPAS) activate(menuSel); else if (menuSel >= G_LOOK) enterGroup(menuSel); else adjust(menuSel, 1); break;
         case K_A: if (menuSel >= G_LOOK) enterGroup(menuSel); else activate(menuSel); break;
         case K_B:
             if (menuGroup >= 0) { menuSel = G_LOOK + menuGroup; menuGroup = -1; confirmItem = -1; }
@@ -651,6 +681,11 @@ static std::pair<S, S> menuItem(int i) {
             wifi = wifiLer();  // o que foi desenhado é o que uiWifi compara
             const S& e = wifi.estado;
             return {"Wi-Fi", S(e == "sem" ? T("Sem adaptador") : e == "ligado" ? wifi.ssid.c_str() : e == "conectando" ? T("Conectando…") : T("Não conectado")) + "  ›"};
+        }
+        case M_CEL: {
+            cel = celularLer();
+            const S& e = cel.estado;
+            return {T("Internet do celular"), S(!celularQuer() ? T("Desligado") : e == "ligado" ? T("Conectado") : T("Não conectado")) + "  ›"};
         }
         case M_RECEIVE: return {T("Receber jogos por Wi-Fi"), "›"};
         case M_CAPAS: return {T("Baixar capas e artes"), (capasAtiva() ? F("%d de %d", baixa.feitos, baixa.total) + "  " : S()) + "›"};
@@ -776,6 +811,7 @@ void uiTecla(Tecla k) {
     if (kbOpen) return kbKey(k);
     if (popup != P_NONE) return popKey(k);
     if (wifiOpen) return wifiKey(k);
+    if (celOpen) return celularKey(k);
     if (recebeOpen) return recebeKey(k);
     if (capasOpen) return capasKey(k);
     if (menuOpen) return menuKey(k);
@@ -1348,6 +1384,7 @@ static void drawFooter(Canvas& c) {
         if (wifi.estado != "sem") { if (wifiGuardada()) h.push_back({"X", "Esquecer"}); h.push_back({"Y", "Procurar"}); }
         h.push_back({"B", "Voltar"});
     }
+    else if (celOpen) h = {{"A", celularQuer() ? "Desligar a internet" : "Ligar a internet"}, {"B", "Voltar"}};
     else if (recebeOpen) h = {{"B", agora() < recebeParar ? "Aperte B de novo para parar" : "Fechar"}};
     else if (capasOpen) {
         if (capasAtiva()) h.push_back({"X", "Parar"}); else if (capasPode()) h.push_back({"A", "Baixar"});
@@ -1594,6 +1631,28 @@ static void drawWifi(Canvas& c) {
         y += rowH;
     }
 }
+static void drawCelular(Canvas& c) {
+    paint.setColor(th.scrim);
+    c.drawRect(0, 0, W, H, paint);
+    const float cw = 660;
+    Rect j = janela(c, cw, 344, T("Internet do celular"));
+    float y = j.t + 82;
+    auto texto = [&](const S& t, float tam, Cor cor, float linha) {
+        paint.setTextSize(tam);
+        paint.setColor(cor);
+        for (auto& l : wrap(t, cw - 56, 4)) { c.drawText(l, j.l + 28, y, paint); y += linha; }
+        y += 10;
+    };
+    const S& e = cel.estado;
+    const bool quer = celularQuer();
+    texto(!quer ? S(T("Desligada")) : e == "ligado" ? F("Conectado ao celular  ·  %s", cel.ip.c_str())
+        : e == "esperando" ? S(T("Cabo ligado. Falta liberar a internet no celular.")) : e == "sem" ? S(T("Ligue o cabo entre o console e o celular.")) : S(T("Preparando…")),
+        20, quer ? th.accent : th.text2, 28);
+    if (quer && e == "ligado") texto(T("Já dá para baixar capas e artes em START, Jogos."), 19, th.text, 28);
+    else for (const char* p : {"1. Ligue o celular Android ao console com um cabo USB-C.", "2. No celular, abra Configurações, Rede e internet, Roteador Wi-Fi e tethering.", "3. Ligue “Tethering por Ethernet”. Ele só acende com o cabo ligado."}) { texto(T(p), 18, th.text, 25); y -= 6; }
+    y += 8;
+    texto(T("O celular usa o Wi-Fi ou os dados móveis dele. Nos dados móveis, o download conta na sua franquia."), 17, th.text2, 25);
+}
 static void drawRecebe(Canvas& c) {
     paint.setColor(th.scrim);
     c.drawRect(0, 0, W, H, paint);
@@ -1607,9 +1666,9 @@ static void drawRecebe(Canvas& c) {
     };
     float y = j.t + 82;
     if (!recebeVivo) { texto(T("Não foi possível abrir o recebimento. Feche esta janela e tente de novo."), 19, th.text, y, 30); return; }
-    if (wifi.estado != "ligado") { texto(T("O console não está no Wi-Fi. Conecte em Sistema, Wi-Fi, e volte aqui."), 19, th.text, y, 30); return; }
+    if (!temRede()) { texto(T("O console não está no Wi-Fi. Conecte em Sistema, Wi-Fi, e volte aqui."), 19, th.text, y, 30); return; }
     y = texto(T("Num computador ou celular da mesma rede, abra no navegador:"), 19, th.text, y, 30);
-    y = texto("http://" + wifi.ip, 34, th.accent, y + 18, 40);
+    y = texto("http://" + (wifi.estado == "ligado" ? wifi.ip : cel.ip), 34, th.accent, y + 18, 40);
     y = texto(T("O mesmo endereço também abre como pasta de rede (WebDAV)."), 17, th.text2, y - 4, 26);
     y += 24;
     const Chegada& g = chegada;
@@ -1791,8 +1850,9 @@ void uiDesenhar(Canvas& c) {
     drawTopBar(c);
     drawContent(c);
     drawFooter(c);
-    if (menuOpen && !wifiOpen && !recebeOpen && !capasOpen) drawMenu(c);  // uma janela por vez: duas escureceriam o rodapé
+    if (menuOpen && !wifiOpen && !celOpen && !recebeOpen && !capasOpen) drawMenu(c);  // uma janela por vez: duas escureceriam o rodapé
     if (wifiOpen && !kbOpen) drawWifi(c);
+    if (celOpen) drawCelular(c);
     if (recebeOpen) drawRecebe(c);
     if (capasOpen) drawCapas(c);
     if (popup) drawPopup(c);

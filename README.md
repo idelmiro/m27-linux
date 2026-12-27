@@ -8,6 +8,7 @@ Sistema Linux de jogos para o console portátil **SJGAM M27** (RK3188, placa R10
 - Jogos de 23 sistemas, do Atari 2600 ao Dreamcast, e **ports**: programas feitos para o console, sem emulador ([como fazer um](docs/PORTS.md)).
 - Saves automáticos, capas e artes de fundo, favoritos, coleções e tempo de jogo.
 - Cópia de jogos pelo cabo USB, pelo leitor de cartão (exFAT) ou por Wi-Fi, com adaptador USB.
+- Internet de um celular Android pelo cabo USB-C ("Tethering por Ethernet"), para baixar capas sem adaptador Wi-Fi.
 - TV pela HDMI e controles USB.
 
 Não vêm jogos nem BIOS. Use os seus.
@@ -34,7 +35,7 @@ Ponha o cartão no console e ligue. Ele pergunta o idioma e cria a área de jogo
 |---|---|
 | `launcher/` | o menu (C++ e SDL2) |
 | `sistema/` | scripts e ajustes que vão para a raiz do sistema |
-| `programas/` | envio por Wi-Fi, capas, aviso do cabo HDMI, remendo do MTP |
+| `programas/` | envio por Wi-Fi, capas, aviso do cabo HDMI, rede pelo cabo (módulo do kernel), remendo do MTP |
 | `partida/` | seletor de partida, ramdisk, mensagem "Carregando" e remendo do kernel |
 | `buildroot/` | receita da raiz: RetroArch, emuladores, Mesa |
 | `ferramentas/` | montar, gravar e atualizar |

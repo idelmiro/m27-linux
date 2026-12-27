@@ -953,6 +953,20 @@ bool wifiLigar(const Rede& r, const S& senha) {
 }
 bool wifiGuardada() { return existe(L.dados + "/wifi.conf"); }
 
+Celular celularLer() {
+    Celular c;
+    for (auto& l : lerLinhas(L.tmp + "/celular")) {
+        if (!l.compare(0, 7, "estado=")) c.estado = l.substr(7);
+        else if (!l.compare(0, 3, "ip=")) c.ip = l.substr(3);
+    }
+    return c;
+}
+bool celularQuer() { return existe(L.dados + "/celular"); }
+bool celularPor(bool b) {
+    const S a = L.dados + "/celular";
+    return b ? gravar(a, "1\n") : !unlink(a.c_str()) || errno == ENOENT;
+}
+
 static pid_t receberPid = -1;
 bool receberVivo() {
     if (receberPid > 0 && waitpid(receberPid, nullptr, WNOHANG) == receberPid) receberPid = -1;

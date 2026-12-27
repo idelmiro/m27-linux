@@ -22,6 +22,7 @@ No computador: `make -C launcher`, `python3 launcher/teste/montar.py` e os teste
 ## 3. Programas
 - `programas/m27-rede` e `programas/m27-cabo`: `make`.
 - `programas/m27-capas`: `dependencias.sh`, depois `make ALVO=arm DEP=...`. O índice sai do `Metadata.zip` do LaunchBox com `gerar-indice.py`.
+- `programas/usb_f_ecm`: módulo da rede pelo cabo; `make KSRC=linux-7.4`, com o kernel já compilado pelo passo 1, e copiar para `PROGRAMAS/lib/modules/7.4.0-m27/kernel/drivers/usb/gadget/function/`.
 - `programas/umtprd`: [uMTP-Responder](https://github.com/viveris/uMTP-Responder) com o remendo da pasta.
 - `programas/wpa_supplicant`: versão 2.11 com o `config` da pasta e libnl estática.
 - Firmware `rtlwifi/*.bin`: do [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git).

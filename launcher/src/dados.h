@@ -136,6 +136,12 @@ bool wifiPedir(const char* o);      // buscar ou esquecer
 bool wifiLigar(const Rede& r, const S& senha);
 bool wifiGuardada();                // há uma rede guardada no cartão?
 
+// Internet do celular pelo cabo: quem cuida dela é o m27-celular; aqui se liga, se desliga e se lê o estado
+struct Celular { S estado = "desligado", ip; };  // estado: desligado, sem (cabo solto), esperando (falta liberar no celular), ligado
+Celular celularLer();
+bool celularQuer();                 // está ligada no menu?
+bool celularPor(bool b);
+
 // Receber jogos pela rede: o m27-rede só existe enquanto a janela está aberta
 struct Chegada { S estado, nome; long long chegou = 0, total = 0; };  // estado: vazio, recebendo, pronto, falhou
 bool receberAbrir();

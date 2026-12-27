@@ -15,6 +15,7 @@ void uiAtualizar();           // relê a biblioteca e os saves
 bool uiJogosMudaram();        // copiaram ou apagaram jogos pelo cabo; false = agora não dá, tente depois
 bool uiPreparo();             // cartão novo: relê o andamento do m27-preparar; true = ainda trabalhando
 bool uiReceber();             // relê o que está chegando pela rede; true = a janela está aberta
+bool uiCelular();             // relê a internet do celular; true = há janela que a mostra
 bool uiWifi();                // relê o Wi-Fi; true = a janela dele está aberta
 bool uiCapas();               // relê o download de capas; true = ele está em andamento ou a janela está aberta
 void uiAbrindo(const Jogo* g);

@@ -1,0 +1,62 @@
+#!/bin/sh
+# Internet do celular pelo cabo USB-C. O celular continua no papel de PC e o console aparece nele também como placa de rede;
+# no celular, quem libera a internet é a opção "Tethering Ethernet". Ligado quando existe /jogos/.m27/celular.
+# A porta tem espaço para poucas funções: a rede entra no lugar da serial; ADB e pasta dos jogos ficam.
+# Estado para o launcher em $R/celular: desligado, sem (cabo solto), esperando (falta liberar no celular), ligado.
+R=${M27_TMP:-/run/m27}; G=/sys/kernel/config/usb_gadget/m27; E=functions/ecm.usb0; N=configs/c.1/ecm.usb0; A=configs/c.1/acm.0
+I=usb0; DP=; ip=; gw=; antes=; mudo=0
+exec 2>>$R/celular.log
+diz() { read -r u _ </proc/uptime; echo "$u $*" >&2; }
+mostra() {
+	[ "$1 $ip" = "$antes" ] && return
+	antes="$1 $ip"; printf 'estado=%s\nip=%s\n' "$1" "$ip" >$R/celular.novo && mv $R/celular.novo $R/celular; diz "$1 $ip"
+}
+quer() { [ -e /jogos/.m27/celular ]; }
+solta() { [ -n "$DP" ] && kill $DP 2>/dev/null && wait $DP 2>/dev/null; DP=; ip=; gw=; mudo=0; [ -e /sys/class/net/$I ] && ip addr flush dev $I; }
+# cria a função uma vez. O endereço do lado do celular não pode ser "local" (bit 2 do primeiro byte): com ele o Linux do
+# celular chama a placa de usb0, e o Android só aceita eth0. 00:00:5E:00:53 é a faixa reservada para exemplos.
+cria() {
+	[ -d $G/$E ] && return 0
+	modprobe usb_f_ecm
+	mkdir $G/$E || return 1
+	echo 00:00:5e:00:53:27 >$G/$E/host_addr; echo 02:00:5e:00:53:27 >$G/$E/dev_addr
+}
+# troca a função com o cabo solto por software; quem religa é o laço do m27-usb, em até 3 s
+troca() {  # $1 = o que entra, $2 = função dele, $3 = o que sai
+	[ -e $R/usb-controle ] && return 1
+	: >$R/usb-controle; sync; [ -n "$(cat $G/UDC)" ] && echo "" >$G/UDC; sleep 1
+	rm -f $G/$3; ln -s $G/$2 $G/$1; r=$?
+	[ $r = 0 ] || [ -e $G/$3 ] || ln -s $G/$(echo $3 | sed 's/configs.c.1/functions/') $G/$3
+	rm -f $R/usb-controle; diz "entra $1: $r"; return $r
+}
+olha() {
+	ip=$(ip -4 -o addr show dev $I | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -1)
+	gw=$(ip route show default dev $I | sed -n 's/.*via \([0-9.]*\).*/\1/p' | head -1)
+}
+trap 'solta; exit' TERM
+while [ ! -e $R/usb-pronto ]; do sleep 1; done
+while :; do
+	if ! quer; then
+		solta; mostra desligado
+		[ -e $G/$N ] && { troca $A functions/acm.0 $N || sleep 3; }
+		sleep 2; continue
+	fi
+	if [ ! -e $G/$N ]; then
+		if ! cria || ! troca $N $E $A; then mostra sem; sleep 5; continue; fi
+	fi
+	# a placa precisa estar aberta para o celular ver o cabo de rede "ligado"
+	[ -e /sys/class/net/$I ] && ip link set $I up
+	C=$(cat $G/UDC); e=; [ -n "$C" ] && read -r e </sys/class/udc/$C/state
+	c=0; read -r c 2>/dev/null </sys/class/net/$I/carrier
+	if [ "$e" != configured ]; then [ -n "$DP" ] && solta; mostra sem; sleep 2; continue; fi
+	if [ "$c" != 1 ]; then [ -n "$DP" ] && solta; mostra esperando; sleep 2; continue; fi
+	[ -n "$DP" ] && kill -0 $DP 2>/dev/null || { udhcpc -f -i $I -t 3 -T 2 -A 3 -x hostname:m27 >/dev/null & DP=$!; }
+	olha
+	if [ -z "$ip" ]; then mostra esperando; sleep 1; continue; fi
+	mostra ligado
+	# se a opção foi desligada e religada no celular, a rede pode ser outra: sem resposta 3 vezes, pede endereço de novo
+	if [ -n "$gw" ]; then
+		if arping -q -c 1 -w 2 -I $I $gw >/dev/null; then mudo=0; else mudo=$((mudo+1)); [ $mudo -ge 3 ] && { diz "o celular parou de responder"; solta; continue; }; sleep 1; continue; fi
+	fi
+	pidof retroarch >/dev/null && sleep 20 || sleep 5
+done

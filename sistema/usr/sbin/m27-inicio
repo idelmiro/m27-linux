@@ -26,6 +26,8 @@ mountpoint -q /jogos || { echo "m27: sem particao de jogos; usando a RAM"; mount
 . m27-pastas
 # o Wi-Fi só faz algo quando um adaptador USB aparece; começa depois do menu
 ( sleep 6; exec setsid m27-wifi </dev/null >/dev/null 2>&1 ) &
+# a internet do celular pelo cabo também: só age se foi ligada no menu
+( sleep 6; exec setsid m27-celular </dev/null >/dev/null 2>&1 ) &
 # o kernel pisca os anéis para mostrar que está vivo; aqui eles ficam acesos
 L=/sys/class/leds/alavancas; [ -d $L ] && { echo none >$L/trigger; echo 1 >$L/brightness; }
 marca jogos
