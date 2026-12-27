@@ -49,4 +49,4 @@ No console, com um cartão de 16 GB: instalação do zero, jogos, som, TV, ports
 Para compilar, veja [docs/COMPILAR.md](docs/COMPILAR.md). Sobre o aparelho, [docs/HARDWARE.md](docs/HARDWARE.md). Mudanças, [CHANGELOG.md](CHANGELOG.md).
 
 ## Licença
-GPL-3.0, menos o remendo do kernel, que é GPL-2.0. As partes de terceiros estão em [docs/LICENCAS.md](docs/LICENCAS.md); **alguns emuladores proíbem uso comercial**. Projeto independente, sem ligação com o fabricante do console.
+O código deste projeto está sob a licença [MIT](LICENSE): use como quiser, mantendo o aviso de autoria. As partes de terceiros, inclusive os remendos do kernel, do RetroArch e dos emuladores, seguem as licenças delas: veja [docs/LICENCAS.md](docs/LICENCAS.md). **Alguns emuladores que vão na imagem proíbem uso comercial.** Projeto independente, sem ligação com o fabricante do console.

@@ -1,10 +1,25 @@
 # Licenças
 
-O que foi escrito para este projeto está sob a GPL-3.0 (`LICENSE`). `partida/kernel/linux-7.4-m27.patch` segue o Linux: GPL-2.0.
+O que foi escrito para este projeto está sob a licença MIT (`LICENSE`): launcher, scripts, programas, seletor de partida, ferramentas e documentação.
+
+Os remendos seguem a licença do programa que modificam:
+
+| Remendo | Licença |
+|---|---|
+| `partida/kernel/`, `emulador/kernel_defconfig` | GPL-2.0 (Linux) |
+| `buildroot/buildroot-2026.11.patch` | GPL-2.0 ou posterior (Buildroot) |
+| `buildroot/package/retroarch/*.patch` | GPL-3.0 (RetroArch) |
+| `buildroot/package/lr-*/*.patch` | a do emulador |
+| `programas/umtprd/umtprd-m27.patch` | GPL-3.0 ou posterior (uMTP-Responder) |
+
+Os textos estão em `licencas/`. O módulo `usb_f_ecm` é compilado do próprio Linux: GPL-2.0.
+
+## Partes de terceiros
 
 | Parte | Licença |
 |---|---|
-| Linux, BusyBox, uMTP-Responder (GPL-3.0) e Buildroot | GPL |
+| Linux, BusyBox e Buildroot | GPL-2.0 |
+| uMTP-Responder | GPL-3.0 ou posterior |
 | RetroArch | GPL-3.0 |
 | SDL2 | zlib |
 | Mesa | MIT, na maior parte |
