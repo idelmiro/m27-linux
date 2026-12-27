@@ -1,0 +1,16 @@
+# Usar com ". m27-pastas", com a área de jogos já aberta em /jogos: cria o que faltar nela.
+# A área é exFAT, que não tem link simbólico nem dono de arquivo.
+cd /jogos && mkdir -p .m27 bios salvos estados fotos 2>/dev/null
+for s in $(sed -n 's/^\([a-z0-9]*\)|.*/\1/p' /etc/m27/sistemas.conf); do
+	[ -d "$s/imagens" ] && [ -d "$s/fundos" ] || mkdir -p "$s/imagens" "$s/fundos"
+done
+[ -f LEIA-ME.txt ] && cmp -s LEIA-ME.txt /etc/m27/LEIA-ME.txt || cp /etc/m27/LEIA-ME.txt . 2>/dev/null
+[ -f .m27/opcoes.opt ] || cp /etc/m27/opcoes.opt .m27/
+# opção nova da imagem entra no arquivo que já existe; a que o jogador mudou fica como está
+awk 'NR == FNR { tem[$1] = 1; next } NF && !($1 in tem)' .m27/opcoes.opt /etc/m27/opcoes.opt >/run/m27/novas
+[ -s /run/m27/novas ] && cat /run/m27/novas >>.m27/opcoes.opt
+mkdir -p bios/PPSSPP
+mountpoint -q bios/PPSSPP || [ -n "$(ls bios/PPSSPP)" ] || mount --bind /usr/share/ppsspp bios/PPSSPP
+cd /
+# o m27-usb só mostra as pastas ao computador depois disto; no preparo de um cartão novo, quem avisa é o m27-preparar
+[ -e /run/m27/preparo ] || : >/run/m27/jogos-pronta

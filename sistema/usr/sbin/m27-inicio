@@ -1,0 +1,34 @@
+#!/bin/sh
+# Primeira coisa a rodar no sistema de jogos. A raiz é só leitura; o que muda fica em /jogos e na RAM.
+exec >/dev/kmsg 2>&1
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+marca() { read -r u _ </proc/uptime; echo "$u $1" >>/run/m27/tempos.txt; }
+monta() { mountpoint -q "$2" || mount -t "$1" -o "$3" "$1" "$2"; }
+monta proc /proc nosuid; monta sysfs /sys nosuid; monta devtmpfs /dev mode=755
+mkdir -p /dev/pts /dev/shm; monta devpts /dev/pts gid=5,mode=620; monta tmpfs /dev/shm mode=1777
+monta tmpfs /run mode=755; monta tmpfs /tmp mode=1777; monta configfs /sys/kernel/config nosuid 2>/dev/null
+mkdir -p /run/m27; marca inicio; hostname m27; ip link set lo up 2>/dev/null || ifconfig lo up
+
+# /jogos veio do ramdisk com a partição do sistema; aqui entra a área de jogos (exFAT)
+m27-area
+# o cabo USB sobe em paralelo; o menu espera por ele
+setsid m27-usb </dev/null >/dev/null 2>&1 &
+# o udev também: o resto deste script não depende dele
+aparelhos() {
+	udevd --daemon --resolve-names=never
+	udevadm trigger --action=add --subsystem-match=input --subsystem-match=sound --subsystem-match=drm --subsystem-match=block
+	udevadm settle --timeout=5
+	marca udev
+}
+aparelhos & U=$!
+
+mountpoint -q /jogos || { echo "m27: sem particao de jogos; usando a RAM"; mount -t tmpfs -o size=64m tmpfs /jogos; }
+. m27-pastas
+# o Wi-Fi só faz algo quando um adaptador USB aparece; começa depois do menu
+( sleep 6; exec setsid m27-wifi </dev/null >/dev/null 2>&1 ) &
+# o kernel pisca os anéis para mostrar que está vivo; aqui eles ficam acesos
+L=/sys/class/leds/alavancas; [ -d $L ] && { echo none >$L/trigger; echo 1 >$L/brightness; }
+marca jogos
+wait $U
+marca pronto
+echo "m27: pronto em $(cut -d' ' -f1 /proc/uptime) s"

@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M27</title>
+<style>
+:root{--fundo:#101113;--caixa:#1a1c1f;--linha:#2c2f34;--texto:#eceae6;--fraco:#a5a29b;--cor:#e0a040;--sobre:#1a1206;--ruim:#ec7a75;--bom:#7cc08a}
+@media (prefers-color-scheme:light){:root{--fundo:#f5f4f1;--caixa:#fff;--linha:#dcd9d2;--texto:#1d1d1b;--fraco:#66635c;--cor:#9a5f00;--sobre:#fff;--ruim:#b3322c;--bom:#2c7a3f}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--fundo);color:var(--texto);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:52rem;margin:0 auto;padding:1.5rem 1rem 4rem}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.25rem 1rem;margin-bottom:1rem}
+h1{font-size:1.5rem;margin:0}
+.fraco{color:var(--fraco)}
+nav{margin:0 0 1rem;min-height:2.75rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:var(--caixa);border:1px solid var(--linha);border-radius:.5rem;padding:.5rem 1rem;min-height:2.75rem;cursor:pointer}
+button:hover{border-color:var(--cor)}
+button.forte{background:var(--cor);border-color:var(--cor);color:var(--sobre);font-weight:600}
+:focus-visible{outline:2px solid var(--cor);outline-offset:2px}
+#solta{border:2px dashed var(--linha);border-radius:.75rem;padding:1.25rem;text-align:center;margin-bottom:1rem}
+#solta p{margin:0 0 .75rem}
+#solta div{display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap}
+.sobre #solta{border-color:var(--cor)}
+#solta #dica{margin:.75rem 0 0;font-size:.9rem}
+ul{list-style:none;margin:0;padding:0}
+#fila{margin-bottom:1rem}
+#fila li{background:var(--caixa);border-radius:.5rem;padding:.6rem .9rem;margin-bottom:.4rem}
+.par{display:flex;justify-content:space-between;gap:1rem}
+.par span:first-child{overflow-wrap:anywhere}
+.par span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+progress{width:100%;height:.4rem;display:block;margin-top:.4rem;accent-color:var(--cor)}
+#lista.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.5rem}
+#lista li{border-bottom:1px solid var(--linha);display:flex;align-items:center;gap:.5rem}
+#lista.grade li{border:0}
+#lista .nome{flex:1;min-width:0;overflow-wrap:anywhere;padding:.6rem .25rem}
+#lista button.nome{text-align:left;background:none;border-color:transparent;border-radius:.5rem}
+#lista.grade button.nome{background:var(--caixa);border-color:var(--linha);padding:.6rem 1rem}
+#lista button.nome:hover{border-color:var(--cor)}
+#lista small{display:block;color:var(--fraco)}
+.apaga{background:none;border-color:transparent;color:var(--fraco);padding:.5rem .75rem}
+.ruim{color:var(--ruim)}.bom{color:var(--bom)}
+</style>
+</head>
+<body>
+<main>
+<header><h1 id="titulo">M27</h1><span class="fraco" id="livre"></span></header>
+<nav id="nav"></nav>
+<section id="solta" hidden>
+<p id="arraste"></p>
+<div><button class="forte" id="arquivos"></button><button id="pasta"></button></div>
+<p id="dica" class="fraco"></p>
+<input type="file" id="ia" multiple hidden><input type="file" id="ip" webkitdirectory hidden>
+</section>
+<ul id="fila" aria-live="polite"></ul>
+<p id="aviso" role="status" hidden></p>
+<ul id="lista"></ul>
+</main>
+<script>
+'use strict';
+const SIS = {/*SISTEMAS*/};
+const TX = {
+ pt:{ini:'Sistemas',livre:'livres no cartão',arraste:'Arraste os jogos para cá, ou escolha:',arq:'Escolher arquivos',pasta:'Escolher uma pasta',aceita:'Formatos que abrem: ',capas:'Uma imagem com o mesmo nome do jogo vira a capa.',fundos:'Uma imagem com o mesmo nome do jogo vira a arte de fundo.',
+  escolha:'Escolha o sistema dos jogos que vai enviar.',vazia:'Nada aqui ainda.',apagar:'Apagar',certeza:n=>`Apagar “${n}” do console? Não dá para desfazer.`,troca:n=>n==1?'1 arquivo já existe no console. Substituir?':`${n} arquivos já existem no console. Substituir?`,espera:'na fila',ok:'enviado',
+  talvez:'enviado, mas este formato não abre neste sistema',caiu:'O console não respondeu. Confira se a janela “Receber jogos” está aberta nele e recarregue a página.',e507:'não cabe no cartão',e400:'o nome tem um caractere que o cartão não aceita',falhou:'não foi enviado',cancela:'Cancelar envio',cancelado:'cancelado',sair:'Ainda há jogos sendo enviados.',
+  p:{bios:'BIOS dos emuladores',salvos:'Saves dos jogos',estados:'Estados salvos',fotos:'Capturas de tela',imagens:'Capas',fundos:'Arte de fundo'}},
+ en:{ini:'Systems',livre:'free on the card',arraste:'Drag games here, or choose:',arq:'Choose files',pasta:'Choose a folder',aceita:'Formats that open: ',capas:'A picture with the same name as the game becomes its box art.',fundos:'A picture with the same name as the game becomes its background art.',
+  escolha:'Choose the system of the games you are sending.',vazia:'Nothing here yet.',apagar:'Delete',certeza:n=>`Delete “${n}” from the console? This cannot be undone.`,troca:n=>n==1?'1 file is already on the console. Replace it?':`${n} files are already on the console. Replace them?`,espera:'waiting',ok:'sent',
+  talvez:'sent, but this format does not open on this system',caiu:'The console did not answer. Check that the “Receive games” window is open on it, then reload this page.',e507:'does not fit on the card',e400:'the name has a character the card does not accept',falhou:'was not sent',cancela:'Cancel sending',cancelado:'canceled',sair:'Games are still being sent.',
+  p:{bios:'Emulator BIOS',salvos:'Game saves',estados:'Save states',fotos:'Screenshots',imagens:'Box art',fundos:'Background art'}},
+ es:{ini:'Sistemas',livre:'libres en la tarjeta',arraste:'Arrastra los juegos aquí, o elige:',arq:'Elegir archivos',pasta:'Elegir una carpeta',aceita:'Formatos que se abren: ',capas:'Una imagen con el mismo nombre que el juego será su carátula.',fundos:'Una imagen con el mismo nombre que el juego será su arte de fondo.',
+  escolha:'Elige el sistema de los juegos que vas a enviar.',vazia:'Aún no hay nada aquí.',apagar:'Borrar',certeza:n=>`¿Borrar “${n}” de la consola? No se puede deshacer.`,troca:n=>n==1?'1 archivo ya existe en la consola. ¿Reemplazarlo?':`${n} archivos ya existen en la consola. ¿Reemplazarlos?`,espera:'en cola',ok:'enviado',
+  talvez:'enviado, pero este formato no se abre en este sistema',caiu:'La consola no respondió. Comprueba que la ventana “Recibir juegos” esté abierta en ella y recarga la página.',e507:'no cabe en la tarjeta',e400:'el nombre tiene un carácter que la tarjeta no acepta',falhou:'no se envió',cancela:'Cancelar envío',cancelado:'cancelado',sair:'Aún se están enviando juegos.',
+  p:{bios:'BIOS de los emuladores',salvos:'Partidas guardadas',estados:'Estados guardados',fotos:'Capturas',imagens:'Carátulas',fundos:'Arte de fondo'}}};
+const lin = (navigator.languages || ['pt']).map(l => l.slice(0, 2)).find(l => TX[l]) || 'en', T = TX[lin];
+document.documentElement.lang = lin == 'pt' ? 'pt-BR' : lin;
+const $ = i => document.getElementById(i), fila = [];
+const novo = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const url = p => p.split('/').map(encodeURIComponent).join('/') || '/';
+const tam = n => { const u = ['B', 'KB', 'MB', 'GB']; let i = 0; while (n >= 1000 && i < 3) { n /= 1000; i++; } return n.toLocaleString(lin, {maximumFractionDigits: i > 1 ? 1 : 0}) + ' ' + u[i]; };
+let aqui = '', itens = [], enviando = null, vez = 0;
+$('arraste').textContent = T.arraste; $('arquivos').textContent = T.arq; $('pasta').textContent = T.pasta;
+
+function aviso(t, ruim) { $('aviso').hidden = !t; $('aviso').textContent = t || ''; $('aviso').className = ruim ? 'ruim' : 'fraco'; }
+async function ler(p) {
+  const r = await fetch(url(p) + '?lista', {cache: 'no-store'});
+  if (!r.ok) throw r.status;
+  return r.json();
+}
+const titulo = (p, n) => SIS[n] && !p ? SIS[n][0] : T.p[n] || n;
+async function mostrar() {
+  const eu = ++vez;
+  let p = '';
+  try { p = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
+  if (p && p[0] != '/') p = '';
+  let d;
+  try { d = await ler(p); } catch (e) { if (eu != vez) return; if (e === 404 && p) { location.hash = ''; return; } aviso(T.caiu, true); return; }
+  if (eu != vez) return;
+  aqui = p; itens = d.itens;
+  const partes = p.split('/').filter(Boolean), raiz = !partes.length;
+  $('livre').textContent = tam(d.livre) + ' ' + T.livre;
+  $('titulo').textContent = raiz ? 'M27' : titulo(partes.length > 1 ? 'x' : '', partes[partes.length - 1]);
+  document.title = raiz ? 'M27' : $('titulo').textContent + ' · M27';
+  const nav = $('nav'); nav.replaceChildren();
+  if (raiz) nav.append(novo('span', 'fraco', T.escolha));
+  else partes.forEach((x, i) => {
+    if (!i) { const b = novo('button', '', '‹ ' + T.ini); b.onclick = () => location.hash = ''; nav.append(b); }
+    if (i < partes.length - 1) { const b = novo('button', '', titulo(i ? 'x' : '', x)); b.onclick = () => location.hash = '/' + partes.slice(0, i + 1).join('/'); nav.append(b); }
+  });
+  $('solta').hidden = raiz;
+  const ult = partes[partes.length - 1], s = SIS[partes[0]];
+  $('dica').textContent = partes.length > 1 && ult == 'imagens' ? T.capas : partes.length > 1 && ult == 'fundos' ? T.fundos : partes.length == 1 && s ? T.aceita + s[1].join(', ') : '';
+  const ordem = Object.keys(SIS), pos = n => raiz ? (ordem.includes(n) ? ordem.indexOf(n) : 99) : 0;
+  itens.sort((a, b) => pos(a.nome) - pos(b.nome) || b.pasta - a.pasta || a.nome.localeCompare(b.nome, lin, {numeric: true}));
+  const ul = $('lista'); ul.className = raiz ? 'grade' : ''; ul.replaceChildren();
+  for (const i of itens) {
+    if (raiz && !i.pasta) continue;
+    const li = novo('li'), t = titulo(raiz ? '' : 'x', i.nome), cam = p + '/' + i.nome;
+    const n = novo(i.pasta ? 'button' : 'span', 'nome', t);
+    if (i.pasta) { if (t != i.nome) n.append(novo('small', '', i.nome)); n.onclick = () => location.hash = cam; }
+    else n.append(novo('small', '', tam(i.tam)));
+    li.append(n);
+    if (!raiz && !(partes.length == 1 && s && (i.nome == 'imagens' || i.nome == 'fundos'))) {
+      const b = novo('button', 'apaga', T.apagar); b.setAttribute('aria-label', T.apagar + ' ' + i.nome);
+      b.onclick = async () => {
+        if (!confirm(T.certeza(i.nome))) return;
+        try { const r = await fetch(url(cam), {method: 'DELETE'}); await mostrar(); if (!r.ok) aviso(T.falhou, true); } catch (e) { aviso(T.caiu, true); }
+      };
+      li.append(b);
+    }
+    ul.append(li);
+  }
+  aviso(itens.length ? '' : T.vazia);
+}
+
+// lista: [{f: File, p: caminho dentro da pasta aberta}]
+async function enviar(lista) {
+  lista = lista.filter(x => !x.p.split('/').some(n => n[0] == '.'));   // .DS_Store e outros escondidos
+  if (!lista.length || !aqui) return;
+  const base = aqui, tem = new Set(itens.map(i => i.nome.toLowerCase())), pastas = [...new Set(lista.map(x => x.p.split('/').slice(0, -1).join('/')).filter(Boolean))];
+  try {
+    for (const d of pastas) if (tem.has(d.split('/')[0].toLowerCase())) try { for (const i of (await ler(base + '/' + d)).itens) tem.add((d + '/' + i.nome).toLowerCase()); } catch (e) { if (e !== 404) throw e; }
+    const ja = lista.filter(x => tem.has(x.p.toLowerCase()));
+    if (ja.length && !confirm(T.troca(ja.length))) lista = lista.filter(x => !ja.includes(x));
+    const criar = new Set();
+    for (const x of lista) { const n = x.p.split('/'); for (let i = 1; i < n.length; i++) criar.add(n.slice(0, i).join('/')); }
+    for (const d of [...criar].sort((a, b) => a.length - b.length)) await fetch(url(base + '/' + d), {method: 'MKCOL'});
+  } catch (e) { aviso(T.caiu, true); return; }
+  if (!enviando && !fila.length) $('fila').replaceChildren();
+  const s = SIS[base.slice(1)];
+  for (const x of lista) {
+    const li = novo('li'), l = novo('div', 'par'), e = novo('span', 'fraco', T.espera), g = novo('progress');
+    g.max = 1; g.value = 0; g.setAttribute('aria-label', x.p); l.append(novo('span', '', x.p), e); li.append(l, g); $('fila').append(li);
+    fila.push({f: x.f, cam: base + '/' + x.p, li, e, g, bom: !s || x.p.includes('/') || s[1].includes(x.p.split('.').pop().toLowerCase())});
+  }
+  if (!enviando) proximo();
+}
+function proximo() {
+  const x = enviando = fila.shift();
+  if (!x) { mostrar(); return; }
+  const r = new XMLHttpRequest(), b = novo('button', 'apaga', T.cancela), t0 = Date.now();
+  b.onclick = () => r.abort(); x.li.append(b);
+  const fim = (t, c) => { b.remove(); x.g.remove(); x.e.textContent = t; x.e.className = c; proximo(); };
+  r.upload.onprogress = e => {
+    const v = e.loaded / ((Date.now() - t0) / 1000 || 1);
+    x.g.value = e.total ? e.loaded / e.total : 0;
+    x.e.textContent = tam(e.loaded) + ' / ' + tam(e.total) + (e.loaded > 3e6 ? ' · ' + tam(v) + '/s' : '');
+  };
+  r.onload = () => r.status < 300 ? fim(x.bom ? T.ok : T.talvez, x.bom ? 'bom' : 'ruim') : fim(r.status == 507 ? T.e507 : r.status == 400 ? T.e400 : T.falhou, 'ruim');
+  r.onabort = () => fim(T.cancelado, 'fraco');
+  r.onerror = () => { while (fila.length) { const y = fila.shift(); y.g.remove(); y.e.textContent = T.falhou; y.e.className = 'ruim'; } fim(T.falhou, 'ruim'); };
+  r.open('PUT', url(x.cam)); r.setRequestHeader('Content-Type', 'application/octet-stream'); r.send(x.f);
+}
+$('arquivos').onclick = () => $('ia').click(); $('pasta').onclick = () => $('ip').click();
+for (const i of ['ia', 'ip']) $(i).onchange = e => { const l = [...e.target.files].map(f => ({f, p: f.webkitRelativePath || f.name})); e.target.value = ''; enviar(l); };
+async function abrir(e, p, l) {   // pasta arrastada: entra em todas as de dentro
+  if (e.isFile) l.push({f: await new Promise((a, b) => e.file(a, b)), p: p + e.name});
+  else { const r = e.createReader(); for (;;) { const k = await new Promise((a, b) => r.readEntries(a, b)); if (!k.length) break; for (const x of k) await abrir(x, p + e.name + '/', l); } }
+}
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.toggle('sobre', !!aqui); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('sobre'); });
+addEventListener('drop', async e => {
+  e.preventDefault(); document.body.classList.remove('sobre');
+  const es = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean), l = [];
+  for (const x of es) await abrir(x, '', l);
+  enviar(l);
+});
+addEventListener('beforeunload', e => { if (enviando) e.preventDefault(); });
+addEventListener('hashchange', mostrar);
+mostrar();
+</script>
+</body>
+</html>

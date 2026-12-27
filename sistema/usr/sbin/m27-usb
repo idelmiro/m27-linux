@@ -1,0 +1,56 @@
+#!/bin/sh
+# Pelo cabo: serial, ADB e a pasta dos jogos (MTP, como um celular; funciona em Windows, Linux e Mac).
+# O adbd vem do ramdisk e chega aqui por /run/m27/base. O MTP é o umtprd, com /etc/m27/umtprd.conf.
+mkdir -p /run/m27; exec >/run/m27/usb.log 2>&1
+trap 'touch /run/m27/usb-pronto' EXIT
+[ -d /sys/kernel/config/usb_gadget ] || exit 0
+B=/run/m27/base; G=/sys/kernel/config/usb_gadget/m27; FA=/dev/usb-ffs/adb; FM=/dev/usb-ffs/mtp
+diz() { echo "$(cut -d. -f1 /proc/uptime) s: $*"; }
+espera() { n=0; while [ ! -e $1 ] && [ $n -lt $2 ]; do usleep 50000; n=$((n+1)); done; [ -e $1 ]; }
+mkdir -p $G/strings/0x409 $G/configs/c.1 $G/functions/acm.0 && cd $G || exit 1
+echo 0x2207 >idVendor; echo 0x0006 >idProduct
+echo SJGAM >strings/0x409/manufacturer; echo "M27" >strings/0x409/product; echo M27ATUAL >strings/0x409/serialnumber
+# aparelho com várias funções, e a marca com que o Windows descobre que uma delas é MTP
+echo 0xEF >bDeviceClass; echo 2 >bDeviceSubClass; echo 1 >bDeviceProtocol
+echo 1 >os_desc/use; echo 0x1 >os_desc/b_vendor_code; echo MSFT100 >os_desc/qw_sign; ln -s configs/c.1 os_desc/
+ln -s functions/acm.0 configs/c.1/
+adb_abre() { $B/adbd >/dev/null 2>&1 & }
+mtp_abre() { umtprd -conf /etc/m27/umtprd.conf >/run/m27/mtp.log 2>&1 & }
+A=; M=
+if [ -x $B/adbd ] && mkdir functions/ffs.adb; then
+	cp $B/propriedades /dev/__properties__ && chmod 644 /dev/__properties__
+	mkdir -p $FA && mount -t functionfs adb $FA && A=1 && adb_abre
+fi
+# no preparo de um cartão novo a pasta entra depois, quando já existe (ver o laço)
+if [ -x /usr/sbin/umtprd ] && mkdir functions/ffs.mtp; then
+	mkdir -p $FM && mount -t functionfs mtp $FM && M=1
+	[ -n "$M" ] && [ ! -e /run/m27/preparo ] && mtp_abre
+fi
+[ -n "$A" ] && espera $FA/ep1 160 && ln -s functions/ffs.adb configs/c.1/
+[ -n "$M" ] && [ ! -e /run/m27/preparo ] && espera $FM/ep3 60 && ln -s functions/ffs.mtp configs/c.1/
+for i in 1 2 3 4 5 6 7 8 9 10; do C=$(ls /sys/class/udc | head -1); [ -n "$C" ] && echo "$C" >UDC && break; sleep 1; done
+touch /run/m27/usb-pronto
+# Se a ligação cai, o adbd ou o umtprd fecham o ep0 e o kernel solta o gadget (UDC vazio); aqui ele é religado.
+# Uma função sem programa por trás impede o gadget inteiro de voltar, então ela sai até o programa abrir de novo.
+[ -n "$C" ] || exit 0
+/usr/sbin/m27-porta &
+while :; do
+	sleep 3
+	[ -e /run/m27/usb-controle ] && continue   # a porta está com o controle (m27-porta)
+	if [ -n "$A" ] && ! pidof adbd >/dev/null; then
+		adb_abre; espera $FA/ep1 100; diz "adbd reaberto"
+	fi
+	if [ -n "$M" ] && [ -e /run/m27/jogos-pronta ]; then
+		pidof umtprd >/dev/null || { mtp_abre; espera $FM/ep3 100; diz "umtprd aberto"; }
+		if [ ! -e configs/c.1/ffs.mtp ] && [ -e $FM/ep3 ]; then
+			diz "pasta dos jogos entra no cabo"; [ -n "$(cat UDC)" ] && echo "" >UDC && sleep 1
+			ln -s functions/ffs.mtp configs/c.1/
+		fi
+	fi
+	if [ -z "$(cat UDC)" ]; then
+		[ -e configs/c.1/ffs.mtp ] && [ ! -e $FM/ep3 ] && rm configs/c.1/ffs.mtp && diz "MTP fora ate o umtprd voltar"
+		if echo "$C" >UDC; then diz "religado"; continue; fi
+	fi
+	# quem copia jogos costuma desligar na chave logo depois: o que chegou vai para o cartão sem esperar o kernel
+	read -r e </sys/class/udc/$C/state; [ "$e" = configured ] && ! pidof retroarch >/dev/null && sync
+done

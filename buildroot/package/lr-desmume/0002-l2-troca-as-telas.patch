@@ -1,0 +1,31 @@
+O M27 nao tem L3 nem R3. L2 fechava a tampa e a tela ficava branca; agora troca as telas.
+
+--- a/desmume/src/frontend/libretro/libretro.cpp	2026-12-25 22:58:37.060197733 +0000
++++ b/desmume/src/frontend/libretro/libretro.cpp	2026-12-25 22:58:37.081465620 +0000
+@@ -1997,7 +1997,7 @@
+          (ret & (1 << RETRO_DEVICE_ID_JOYPAD_L      )),
+          (ret & (1 << RETRO_DEVICE_ID_JOYPAD_R      )),
+          0, // debug
+-         (ret & (1 << RETRO_DEVICE_ID_JOYPAD_L2     )) //Lid
++         0 // tampa: no M27, L2 troca as telas
+          );
+ 
+    if (ret & (1 << RETRO_DEVICE_ID_JOYPAD_L3))
+@@ -2008,7 +2008,7 @@
+    // BUTTONS
+    NDS_beginProcessingInput();
+ 
+-   if((ret & (1 << RETRO_DEVICE_ID_JOYPAD_R3)) && delay_timer == 0)
++   if((ret & ((1 << RETRO_DEVICE_ID_JOYPAD_R3) | (1 << RETRO_DEVICE_ID_JOYPAD_L2))) && delay_timer == 0)
+    {
+       switch (current_layout)
+       {
+@@ -2423,7 +2423,7 @@
+       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,      "B" },
+       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "A" },
+       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,      "L" },
+-      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,     "Lid Close/Open" },
++      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,     "Quick Screen Switch" },
+       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3,     "Make Microphone Noise" },
+       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,      "R" },
+       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,     "Tap Stylus" },

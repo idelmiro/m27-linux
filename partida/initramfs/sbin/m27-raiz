@@ -1,0 +1,14 @@
+# Trecho do /init. m27_raiz abre como raiz o m27-jogos.sqfs da partição do sistema (a 10) e passa para ele, sem voltar.
+# Se não achar, retorna. O sistema recebe essa partição em /jogos; lá, o m27-area põe a área de jogos no lugar.
+m27_raiz() {
+	local p=/dev/mmcblk0p10 i=0
+	mkdir -p /raiz /cartao /run/m27/base
+	while [ ! -b $p ] && [ $i -lt 100 ]; do usleep 30000; i=$((i+1)); done
+	mount -t ext4 -o ro $p /cartao || return
+	mount -t squashfs -o ro,loop /cartao/m27-jogos.sqfs /raiz || return
+	[ -x /raiz/usr/bin/m27-launcher ] && [ -x /raiz/usr/sbin/m27-inicio ] || return
+	mount --move /cartao /raiz/jogos
+	cp /sbin/adbd /etc/propriedades /run/m27/base/
+	for i in /dev /proc /sys /run; do mount --move $i /raiz$i; done
+	exec switch_root /raiz /sbin/init
+}

@@ -1,0 +1,5 @@
+::once:/sbin/m27-usb
+::once:/sbin/m27-adb
+::respawn:watchdog -F -T 30 -t 5 /dev/watchdog
+::respawn:/sbin/m27-serial
+::shutdown:/bin/sync

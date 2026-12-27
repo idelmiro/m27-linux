@@ -1,0 +1,459 @@
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/bison/bison.hash buildroot-2026.11/package/bison/bison.hash
+--- br.orig/package/bison/bison.hash	2026-12-25 04:44:08.523822177 +0000
++++ buildroot-2026.11/package/bison/bison.hash	2026-12-25 04:44:22.987140876 +0000
+@@ -3,3 +3,4 @@
+ sha256  9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2  bison-3.8.2.tar.xz
+ # License files, locally calculated
+ sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  COPYING
++sha256  06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb  bison-3.8.2.tar.gz
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/bison/bison.mk buildroot-2026.11/package/bison/bison.mk
+--- br.orig/package/bison/bison.mk	2026-12-25 04:44:08.524012265 +0000
++++ buildroot-2026.11/package/bison/bison.mk	2026-12-25 04:44:22.959622783 +0000
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ BISON_VERSION = 3.8.2
+-BISON_SOURCE = bison-$(BISON_VERSION).tar.xz
++BISON_SOURCE = bison-$(BISON_VERSION).tar.gz
+ BISON_SITE = $(BR2_GNU_MIRROR)/bison
+ BISON_LICENSE = GPL-3.0+
+ BISON_LICENSE_FILES = COPYING
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/e2fsprogs/e2fsprogs.hash buildroot-2026.11/package/e2fsprogs/e2fsprogs.hash
+--- br.orig/package/e2fsprogs/e2fsprogs.hash	2026-12-25 04:44:08.607600234 +0000
++++ buildroot-2026.11/package/e2fsprogs/e2fsprogs.hash	2026-12-25 04:44:23.027140879 +0000
+@@ -4,3 +4,4 @@
+ sha256  5da5ef153e559c1d990d4c3eedbedd4442db892d37eae1f35fff069de8ec9020  NOTICE
+ sha256  032989b508f1a72ebee5b3417e55d06d473f9ee203e45ab11864a7e49cdec63d  lib/ss/mit-sipb-copyright.h
+ sha256  47182fe6631a32f271a15bbe210751b3825b7199f588879aac7d4804fc8b4b8f  lib/et/internal.h
++sha256  2cec05f39c20ee621f14926195664e66e6017190ac8e4bbdb16d86082e43c5da  e2fsprogs-1.47.4.tar.gz
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/e2fsprogs/e2fsprogs.mk buildroot-2026.11/package/e2fsprogs/e2fsprogs.mk
+--- br.orig/package/e2fsprogs/e2fsprogs.mk	2026-12-25 04:44:08.607643640 +0000
++++ buildroot-2026.11/package/e2fsprogs/e2fsprogs.mk	2026-12-25 04:44:22.972247692 +0000
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ E2FSPROGS_VERSION = 1.47.4
+-E2FSPROGS_SOURCE = e2fsprogs-$(E2FSPROGS_VERSION).tar.xz
++E2FSPROGS_SOURCE = e2fsprogs-$(E2FSPROGS_VERSION).tar.gz
+ E2FSPROGS_SITE = $(BR2_KERNEL_MIRROR)/linux/kernel/people/tytso/e2fsprogs/v$(E2FSPROGS_VERSION)
+ E2FSPROGS_LICENSE = GPL-2.0, MIT-like with advertising clause (libss and libet)
+ E2FSPROGS_LICENSE_FILES = NOTICE lib/ss/mit-sipb-copyright.h lib/et/internal.h
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/gettext-gnu/gettext-gnu.mk buildroot-2026.11/package/gettext-gnu/gettext-gnu.mk
+--- br.orig/package/gettext-gnu/gettext-gnu.mk	2026-12-25 04:44:08.716063054 +0000
++++ buildroot-2026.11/package/gettext-gnu/gettext-gnu.mk	2026-12-25 04:44:22.969025643 +0000
+@@ -6,7 +6,7 @@
+ 
+ # Please keep in sync with GETTEXT_TINY_ARCHIVE_VERSION in
+ # gettext-tiny/gettext-tiny.mk
+-GETTEXT_GNU_VERSION = 0.22.4
++GETTEXT_GNU_VERSION = 0.23.1
+ GETTEXT_GNU_SITE = $(BR2_GNU_MIRROR)/gettext
+ GETTEXT_GNU_SOURCE = gettext-$(GETTEXT_GNU_VERSION).tar.xz
+ GETTEXT_GNU_INSTALL_STAGING = YES
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/gettext-tiny/gettext-tiny.hash buildroot-2026.11/package/gettext-tiny/gettext-tiny.hash
+--- br.orig/package/gettext-tiny/gettext-tiny.hash	2026-12-25 04:44:08.716183609 +0000
++++ buildroot-2026.11/package/gettext-tiny/gettext-tiny.hash	2026-12-25 04:44:23.015140878 +0000
+@@ -4,3 +4,4 @@
+ sha256  e79e9c8a0c85d735ff98185918ec94ed7d175efc377012787aebcf3b80f0d90b  extra/COPYING
+ # Locally Computed:
+ sha256  29217f1816ee2e777fa9a01f9956a14139c0c23cc1b20368f06b2888e8a34116  gettext-0.22.4.tar.xz
++sha256  c1f97a72a7385b7e71dd07b5fea6cdaf12c9b88b564976b23bd8c11857af2970  gettext-0.23.1.tar.xz
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/gettext-tiny/gettext-tiny.mk buildroot-2026.11/package/gettext-tiny/gettext-tiny.mk
+--- br.orig/package/gettext-tiny/gettext-tiny.mk	2026-12-25 04:44:08.716197053 +0000
++++ buildroot-2026.11/package/gettext-tiny/gettext-tiny.mk	2026-12-25 05:26:26.968682862 +0000
+@@ -15,7 +15,7 @@
+ 
+ # needed for gettextize
+ # Please keep in sync with package/gettext-gnu/gettext-gnu.mk
+-GETTEXT_TINY_ARCHIVE_VERSION = 0.22.4
++GETTEXT_TINY_ARCHIVE_VERSION = 0.23.1
+ 
+ GETTEXT_TINY_EXTRA_GETTEXT_FILES = \
+ 	gettext-tools/misc/gettextize.in \
+@@ -23,9 +23,9 @@
+ 	gettext-runtime/po/boldquot.sed \
+ 	gettext-runtime/po/en@boldquot.header \
+ 	gettext-runtime/po/en@quot.header \
+-	gettext-runtime/po/insert-header.sin \
++	gettext-runtime/po/insert-header.sed \
+ 	gettext-runtime/po/quot.sed \
+-	gettext-runtime/po/remove-potcdate.sin \
++	gettext-runtime/po/remove-potcdate.sed \
+ 	gettext-runtime/po/Rules-quot \
+ 	gettext-runtime/po/Makefile.in.in \
+ 	COPYING
+@@ -87,9 +87,9 @@
+ 	$(INSTALL) -m 0644 -D $(@D)/extra/boldquot.sed $(HOST_DIR)/share/gettext-tiny/po/boldquot.sed
+ 	$(INSTALL) -m 0644 -D $(@D)/extra/en@boldquot.header $(HOST_DIR)/share/gettext-tiny/po/en@boldquot.header
+ 	$(INSTALL) -m 0644 -D $(@D)/extra/en@quot.header $(HOST_DIR)/share/gettext-tiny/po/en@quot.header
+-	$(INSTALL) -m 0644 -D $(@D)/extra/insert-header.sin $(HOST_DIR)/share/gettext-tiny/po/insert-header.sin
++	$(INSTALL) -m 0644 -D $(@D)/extra/insert-header.sed $(HOST_DIR)/share/gettext-tiny/po/insert-header.sed
+ 	$(INSTALL) -m 0644 -D $(@D)/extra/quot.sed $(HOST_DIR)/share/gettext-tiny/po/quot.sed
+-	$(INSTALL) -m 0644 -D $(@D)/extra/remove-potcdate.sin $(HOST_DIR)/share/gettext-tiny/po/remove-potcdate.sin
++	$(INSTALL) -m 0644 -D $(@D)/extra/remove-potcdate.sed $(HOST_DIR)/share/gettext-tiny/po/remove-potcdate.sed
+ 	$(INSTALL) -m 0644 -D $(@D)/extra/Rules-quot $(HOST_DIR)/share/gettext-tiny/po/Rules-quot
+ 	$(INSTALL) -m 0644 -D $(@D)/extra/Makevars.template $(HOST_DIR)/share/gettext-tiny/po/Makevars.template
+ 
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/gmp/gmp.hash buildroot-2026.11/package/gmp/gmp.hash
+--- br.orig/package/gmp/gmp.hash	2026-12-25 04:44:08.730367080 +0000
++++ buildroot-2026.11/package/gmp/gmp.hash	2026-12-25 04:44:22.995140877 +0000
+@@ -4,3 +4,4 @@
+ # Locally calculated
+ sha256  a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c  COPYING.LESSERv3
+ sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  COPYINGv2
++sha256  ac28211a7cfb609bae2e2c8d6058d66c8fe96434f740cf6fe2e47b000d1c20cb  gmp-6.3.0.tar.bz2
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/gmp/gmp.mk buildroot-2026.11/package/gmp/gmp.mk
+--- br.orig/package/gmp/gmp.mk	2026-12-25 04:44:08.730453350 +0000
++++ buildroot-2026.11/package/gmp/gmp.mk	2026-12-25 04:44:22.963383207 +0000
+@@ -6,7 +6,7 @@
+ 
+ GMP_VERSION = 6.3.0
+ GMP_SITE = $(BR2_GNU_MIRROR)/gmp
+-GMP_SOURCE = gmp-$(GMP_VERSION).tar.xz
++GMP_SOURCE = gmp-$(GMP_VERSION).tar.bz2
+ GMP_INSTALL_STAGING = YES
+ GMP_LICENSE = LGPL-3.0+ or GPL-2.0+
+ GMP_LICENSE_FILES = COPYING.LESSERv3 COPYINGv2
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/kmod/kmod.hash buildroot-2026.11/package/kmod/kmod.hash
+--- br.orig/package/kmod/kmod.hash	2026-12-25 04:44:08.816256047 +0000
++++ buildroot-2026.11/package/kmod/kmod.hash	2026-12-25 04:44:22.999140877 +0000
+@@ -4,3 +4,4 @@
+ # Locally calculated
+ sha256  6095e9ffa777dd22839f7801aa845b31c9ed07f3d6bf8a26dc5d2dec8ccc0ef3  libkmod/COPYING
+ sha256  6095e9ffa777dd22839f7801aa845b31c9ed07f3d6bf8a26dc5d2dec8ccc0ef3  COPYING
++sha256  8866fb96754ac8b17ba30d3e5169629943088461d26b8e877e33a997f466a38a  kmod-34.4.tar.xz
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/kmod/kmod.mk buildroot-2026.11/package/kmod/kmod.mk
+--- br.orig/package/kmod/kmod.mk	2026-12-25 04:44:08.816316189 +0000
++++ buildroot-2026.11/package/kmod/kmod.mk	2026-12-25 04:44:22.966090477 +0000
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-KMOD_VERSION = 34.3
++KMOD_VERSION = 34.4
+ KMOD_SOURCE = kmod-$(KMOD_VERSION).tar.xz
+ KMOD_SITE = $(BR2_KERNEL_MIRROR)/linux/utils/kernel/kmod
+ KMOD_INSTALL_STAGING = YES
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/libdrm/Config.in buildroot-2026.11/package/libdrm/Config.in
+--- br.orig/package/libdrm/Config.in	2026-12-25 04:44:08.889703738 +0000
++++ buildroot-2026.11/package/libdrm/Config.in	2026-12-25 04:44:22.956056610 +0000
+@@ -1,7 +1,6 @@
+ menuconfig BR2_PACKAGE_LIBDRM
+ 	bool "libdrm"
+ 	depends on BR2_TOOLCHAIN_HAS_THREADS # libpthread-stubs
+-	select BR2_PACKAGE_LIBPTHREAD_STUBS
+ 	help
+ 	  Direct Rendering Manager
+ 
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/libdrm/libdrm.mk buildroot-2026.11/package/libdrm/libdrm.mk
+--- br.orig/package/libdrm/libdrm.mk	2026-12-25 04:44:08.889801830 +0000
++++ buildroot-2026.11/package/libdrm/libdrm.mk	2026-12-25 04:44:22.943563654 +0000
+@@ -12,7 +12,6 @@
+ LIBDRM_INSTALL_STAGING = YES
+ 
+ LIBDRM_DEPENDENCIES = \
+-	libpthread-stubs \
+ 	host-pkgconf
+ 
+ LIBDRM_CONF_OPTS = \
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/libtool/libtool.hash buildroot-2026.11/package/libtool/libtool.hash
+--- br.orig/package/libtool/libtool.hash	2026-12-25 04:44:08.988376366 +0000
++++ buildroot-2026.11/package/libtool/libtool.hash	2026-12-25 04:45:39.151504323 +0000
+@@ -3,3 +3,4 @@
+ # License files, locally calculated
+ sha256  edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6  COPYING
+ sha256  20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95  libltdl/COPYING.LIB
++sha256  da8ebb2ce4dcf46b90098daf962cffa68f4b4f62ea60f798d0ef12929ede6adf  libtool-2.5.4.tar.gz
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/libtool/libtool.mk buildroot-2026.11/package/libtool/libtool.mk
+--- br.orig/package/libtool/libtool.mk	2026-12-25 04:44:08.988431378 +0000
++++ buildroot-2026.11/package/libtool/libtool.mk	2026-12-25 04:44:35.092079848 +0000
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ LIBTOOL_VERSION = 2.5.4
+-LIBTOOL_SOURCE = libtool-$(LIBTOOL_VERSION).tar.xz
++LIBTOOL_SOURCE = libtool-$(LIBTOOL_VERSION).tar.gz
+ LIBTOOL_SITE = $(BR2_GNU_MIRROR)/libtool
+ LIBTOOL_CPE_ID_VENDOR = gnu
+ 
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch buildroot-2026.11/package/util-linux/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch
+--- br.orig/package/util-linux/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch	2026-12-25 04:44:09.707071122 +0000
++++ buildroot-2026.11/package/util-linux/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch	1970-01-01 00:00:00.000000000 +0000
+@@ -1,44 +0,0 @@
+-From 72ff3b8998a675900fcb7c18c0e03f1552b13a8b Mon Sep 17 00:00:00 2001
+-From: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Date: Tue, 14 Apr 2026 11:04:08 +0530
+-Subject: [PATCH] include/mount-api-utils.h: fix LSMT_ROOT definition
+-
+-Commit
+-ded434a63f3eee7fd7805b18d6c9bb912016c3c8 ("include/mount-api-utils:
+-add statmount and listmount") introduce a fallback definition for the
+-LSMT_ROOT defined, but a small typo makes this fallback definition
+-ineffective:
+-
+- #ifdef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Should obviously have been:
+-
+- #ifndef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Signed-off-by: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Upstream: https://lore.kernel.org/util-linux/20260530094932.2351791-1-thomas.petazzoni@bootlin.com/T/#u
+-Signed-off-by: Thomas Petazzoni <thomas.petazzoni@bootlin.com>
+----
+- include/mount-api-utils.h | 2 +-
+- 1 file changed, 1 insertion(+), 1 deletion(-)
+-
+-diff --git a/include/mount-api-utils.h b/include/mount-api-utils.h
+-index a916f99..87e173e 100644
+---- a/include/mount-api-utils.h
+-+++ b/include/mount-api-utils.h
+-@@ -339,7 +339,7 @@ struct ul_statmount {
+- /*
+-  * Special @mnt_id values that can be passed to listmount
+-  */
+--#ifdef LSMT_ROOT
+-+#ifndef LSMT_ROOT
+- # define LSMT_ROOT              0xffffffffffffffff    /* root mount */
+- #endif
+- 
+--- 
+-2.53.0
+-
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch buildroot-2026.11/package/util-linux/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch
+--- br.orig/package/util-linux/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch	2026-12-25 04:44:09.707427032 +0000
++++ buildroot-2026.11/package/util-linux/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch	1970-01-01 00:00:00.000000000 +0000
+@@ -1,42 +0,0 @@
+-From a06adacd1009174b7ca35f529a2db165f6c1f3aa Mon Sep 17 00:00:00 2001
+-From: Bernd Kuhls <bernd@kuhls.net>
+-Date: Fri, 16 Jan 2026 23:33:34 +0100
+-Subject: [PATCH] autotools: optionally add libpthread to uuid.pc
+-
+-Fixes https://github.com/util-linux/util-linux/issues/3210#issuecomment-3477915953
+-
+-Upstream: https://github.com/util-linux/util-linux/commit/d88a62e4cd385e07b3cb8fb309bbb03981ea2970
+-
+-[Bernd: backported to 2.41.3]
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+----
+- Makefile.am        | 1 +
+- libuuid/uuid.pc.in | 2 +-
+- 2 files changed, 2 insertions(+), 1 deletion(-)
+-
+-diff --git a/Makefile.am b/Makefile.am
+-index 01e99701d..cd1d157ce 100644
+---- a/Makefile.am
+-+++ b/Makefile.am
+-@@ -189,6 +189,7 @@ edit_cmd = sed \
+- 	 -e 's|@usrbin_execdir[@]|$(usrbin_execdir)|g' \
+- 	 -e 's|@usrsbin_execdir[@]|$(usrsbin_execdir)|g' \
+- 	 -e 's|@SOCKET_LIBS[@]|$(SOCKET_LIBS)|g' \
+-+	 -e 's|@PTHREAD_LIBS[@]|$(PTHREAD_LIBS)|g' \
+- 	 -e 's|@VERSION[@]|$(VERSION)|g' \
+- 	 -e 's|@ADJTIME_PATH[@]|$(ADJTIME_PATH)|g' \
+- 	 -e 's|@LIBUUID_VERSION[@]|$(LIBUUID_VERSION)|g' \
+-diff --git a/libuuid/uuid.pc.in b/libuuid/uuid.pc.in
+-index 51929fe80..a40dc6644 100644
+---- a/libuuid/uuid.pc.in
+-+++ b/libuuid/uuid.pc.in
+-@@ -7,5 +7,5 @@ Name: uuid
+- Description: Universally unique id library
+- Version: @LIBUUID_VERSION@
+- Cflags: -I${includedir}/uuid
+--Libs.private: @SOCKET_LIBS@ -lpthread
+-+Libs.private: @SOCKET_LIBS@ @PTHREAD_LIBS@
+- Libs: -L${libdir} -luuid
+--- 
+-2.47.3
+-
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch buildroot-2026.11/package/util-linux/0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch
+--- br.orig/package/util-linux/0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch	2026-12-25 04:44:09.707558051 +0000
++++ buildroot-2026.11/package/util-linux/0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch	1970-01-01 00:00:00.000000000 +0000
+@@ -1,59 +0,0 @@
+-From 2dacaf3eea391e3bbf48e7d3ecce02cafe045b6d Mon Sep 17 00:00:00 2001
+-From: Karel Zak <kzak@redhat.com>
+-Date: Wed, 27 May 2026 15:15:22 +0200
+-Subject: [PATCH] loopdev: use openat2(RESOLVE_NO_SYMLINKS) for backing file
+-
+-Use ul_open_no_symlinks() instead of open(O_NOFOLLOW) when
+-LOOPDEV_FL_NOFOLLOW is set.  O_NOFOLLOW only rejects symlinks at the
+-last path component, but TOCTOU attacks swap intermediate components.
+-openat2(RESOLVE_NO_SYMLINKS) rejects symlinks at any component.
+-
+-Upstream: https://git.kernel.org/pub/scm/utils/util-linux/util-linux.git/commit/?h=stable/v2.41&id=2dacaf3eea391e3bbf48e7d3ecce02cafe045b6d
+-CVE: CVE-2026-27456
+-Signed-off-by: Karel Zak <kzak@redhat.com>
+-(cherry picked from commit 119d23f1e3f55cf10e3c66dab80fc308c9f26456)
+-Signed-off-by: Giulio Benetti <giulio.benetti@benettiengineering.com>
+-[Fiona: add CVE trailer]
+-Signed-off-by: Fiona Klute <fiona.klute@gmx.de>
+----
+- lib/loopdev.c | 23 ++++++++++++++---------
+- 1 file changed, 14 insertions(+), 9 deletions(-)
+-
+-diff --git a/lib/loopdev.c b/lib/loopdev.c
+-index 76685be70..31377fc9a 100644
+---- a/lib/loopdev.c
+-+++ b/lib/loopdev.c
+-@@ -1412,16 +1412,21 @@ int loopcxt_setup_device(struct loopdev_cxt *lc)
+- 	if (lc->config.info.lo_flags & LO_FLAGS_DIRECT_IO)
+- 		flags |= O_DIRECT;
+- 	if (lc->flags & LOOPDEV_FL_NOFOLLOW)
+--		flags |= O_NOFOLLOW;
+--
+--	if ((file_fd = open(lc->filename, mode | flags)) < 0) {
+--		if (mode != O_RDONLY && (errno == EROFS || errno == EACCES))
+--			file_fd = open(lc->filename, (mode = O_RDONLY) | flags);
+-+		file_fd = ul_open_no_symlinks(lc->filename, mode | flags, 0);
+-+	else
+-+		file_fd = open(lc->filename, mode | flags);
+- 
+--		if (file_fd < 0) {
+--			DBG(SETUP, ul_debugobj(lc, "open backing file failed: %m"));
+--			return -errno;
+--		}
+-+	if (file_fd < 0 && mode != O_RDONLY
+-+	    && (errno == EROFS || errno == EACCES)) {
+-+		mode = O_RDONLY;
+-+		if (lc->flags & LOOPDEV_FL_NOFOLLOW)
+-+			file_fd = ul_open_no_symlinks(lc->filename, mode | flags, 0);
+-+		else
+-+			file_fd = open(lc->filename, mode | flags);
+-+	}
+-+	if (file_fd < 0) {
+-+		DBG(SETUP, ul_debugobj(lc, "open backing file failed: %m"));
+-+		return -errno;
+- 	}
+- 	DBG(SETUP, ul_debugobj(lc, "backing file open: OK"));
+- 
+--- 
+-2.47.3
+-
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/util-linux-libs/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch buildroot-2026.11/package/util-linux/util-linux-libs/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch
+--- br.orig/package/util-linux/util-linux-libs/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch	2026-12-25 04:44:09.707786974 +0000
++++ buildroot-2026.11/package/util-linux/util-linux-libs/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch	1970-01-01 00:00:00.000000000 +0000
+@@ -1,44 +0,0 @@
+-From 72ff3b8998a675900fcb7c18c0e03f1552b13a8b Mon Sep 17 00:00:00 2001
+-From: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Date: Tue, 14 Apr 2026 11:04:08 +0530
+-Subject: [PATCH] include/mount-api-utils.h: fix LSMT_ROOT definition
+-
+-Commit
+-ded434a63f3eee7fd7805b18d6c9bb912016c3c8 ("include/mount-api-utils:
+-add statmount and listmount") introduce a fallback definition for the
+-LSMT_ROOT defined, but a small typo makes this fallback definition
+-ineffective:
+-
+- #ifdef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Should obviously have been:
+-
+- #ifndef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Signed-off-by: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Upstream: https://lore.kernel.org/util-linux/20260530094932.2351791-1-thomas.petazzoni@bootlin.com/T/#u
+-Signed-off-by: Thomas Petazzoni <thomas.petazzoni@bootlin.com>
+----
+- include/mount-api-utils.h | 2 +-
+- 1 file changed, 1 insertion(+), 1 deletion(-)
+-
+-diff --git a/include/mount-api-utils.h b/include/mount-api-utils.h
+-index a916f99..87e173e 100644
+---- a/include/mount-api-utils.h
+-+++ b/include/mount-api-utils.h
+-@@ -339,7 +339,7 @@ struct ul_statmount {
+- /*
+-  * Special @mnt_id values that can be passed to listmount
+-  */
+--#ifdef LSMT_ROOT
+-+#ifndef LSMT_ROOT
+- # define LSMT_ROOT              0xffffffffffffffff    /* root mount */
+- #endif
+- 
+--- 
+-2.53.0
+-
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/util-linux-libs/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch buildroot-2026.11/package/util-linux/util-linux-libs/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch
+--- br.orig/package/util-linux/util-linux-libs/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch	2026-12-25 04:44:09.707859638 +0000
++++ buildroot-2026.11/package/util-linux/util-linux-libs/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch	1970-01-01 00:00:00.000000000 +0000
+@@ -1,42 +0,0 @@
+-From a06adacd1009174b7ca35f529a2db165f6c1f3aa Mon Sep 17 00:00:00 2001
+-From: Bernd Kuhls <bernd@kuhls.net>
+-Date: Fri, 16 Jan 2026 23:33:34 +0100
+-Subject: [PATCH] autotools: optionally add libpthread to uuid.pc
+-
+-Fixes https://github.com/util-linux/util-linux/issues/3210#issuecomment-3477915953
+-
+-Upstream: https://github.com/util-linux/util-linux/commit/d88a62e4cd385e07b3cb8fb309bbb03981ea2970
+-
+-[Bernd: backported to 2.41.3]
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+----
+- Makefile.am        | 1 +
+- libuuid/uuid.pc.in | 2 +-
+- 2 files changed, 2 insertions(+), 1 deletion(-)
+-
+-diff --git a/Makefile.am b/Makefile.am
+-index 01e99701d..cd1d157ce 100644
+---- a/Makefile.am
+-+++ b/Makefile.am
+-@@ -189,6 +189,7 @@ edit_cmd = sed \
+- 	 -e 's|@usrbin_execdir[@]|$(usrbin_execdir)|g' \
+- 	 -e 's|@usrsbin_execdir[@]|$(usrsbin_execdir)|g' \
+- 	 -e 's|@SOCKET_LIBS[@]|$(SOCKET_LIBS)|g' \
+-+	 -e 's|@PTHREAD_LIBS[@]|$(PTHREAD_LIBS)|g' \
+- 	 -e 's|@VERSION[@]|$(VERSION)|g' \
+- 	 -e 's|@ADJTIME_PATH[@]|$(ADJTIME_PATH)|g' \
+- 	 -e 's|@LIBUUID_VERSION[@]|$(LIBUUID_VERSION)|g' \
+-diff --git a/libuuid/uuid.pc.in b/libuuid/uuid.pc.in
+-index 51929fe80..a40dc6644 100644
+---- a/libuuid/uuid.pc.in
+-+++ b/libuuid/uuid.pc.in
+-@@ -7,5 +7,5 @@ Name: uuid
+- Description: Universally unique id library
+- Version: @LIBUUID_VERSION@
+- Cflags: -I${includedir}/uuid
+--Libs.private: @SOCKET_LIBS@ -lpthread
+-+Libs.private: @SOCKET_LIBS@ @PTHREAD_LIBS@
+- Libs: -L${libdir} -luuid
+--- 
+-2.47.3
+-
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/util-linux-libs/util-linux-libs.hash buildroot-2026.11/package/util-linux/util-linux-libs/util-linux-libs.hash
+--- br.orig/package/util-linux/util-linux-libs/util-linux-libs.hash	2026-12-25 04:44:09.707957018 +0000
++++ buildroot-2026.11/package/util-linux/util-linux-libs/util-linux-libs.hash	2026-12-25 04:44:23.043140880 +0000
+@@ -12,3 +12,4 @@
+ sha256  e53348ce276358e9997014071c5294b36a18c4b34f32f00ee57b9acce0aafd63  Documentation/licenses/COPYING.ISC
+ sha256  dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551  Documentation/licenses/COPYING.LGPL-2.1-or-later
+ sha256  8555341619542abb48c102afd954e42d4478e5be16ad3d5af7b0ff71009e7348  Documentation/licenses/COPYING.MIT
++sha256  fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec  util-linux-2.42.4.tar.xz
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/util-linux.hash buildroot-2026.11/package/util-linux/util-linux.hash
+--- br.orig/package/util-linux/util-linux.hash	2026-12-25 04:44:09.707957018 +0000
++++ buildroot-2026.11/package/util-linux/util-linux.hash	2026-12-25 04:44:23.043140880 +0000
+@@ -12,3 +12,4 @@
+ sha256  e53348ce276358e9997014071c5294b36a18c4b34f32f00ee57b9acce0aafd63  Documentation/licenses/COPYING.ISC
+ sha256  dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551  Documentation/licenses/COPYING.LGPL-2.1-or-later
+ sha256  8555341619542abb48c102afd954e42d4478e5be16ad3d5af7b0ff71009e7348  Documentation/licenses/COPYING.MIT
++sha256  fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec  util-linux-2.42.4.tar.xz
+diff -ruN -x output -x .config -x __pycache__ br.orig/package/util-linux/util-linux.mk buildroot-2026.11/package/util-linux/util-linux.mk
+--- br.orig/package/util-linux/util-linux.mk	2026-12-25 04:44:09.708066325 +0000
++++ buildroot-2026.11/package/util-linux/util-linux.mk	2026-12-25 04:44:22.980728365 +0000
+@@ -7,8 +7,8 @@
+ # When making changes to this file, please check if
+ # util-linux-libs/util-linux-libs.mk needs to be updated accordingly as well.
+ 
+-UTIL_LINUX_VERSION_MAJOR = 2.41
+-UTIL_LINUX_VERSION = $(UTIL_LINUX_VERSION_MAJOR).5
++UTIL_LINUX_VERSION_MAJOR = 2.42
++UTIL_LINUX_VERSION = $(UTIL_LINUX_VERSION_MAJOR).4
+ UTIL_LINUX_SOURCE = util-linux-$(UTIL_LINUX_VERSION).tar.xz
+ UTIL_LINUX_SITE = $(BR2_KERNEL_MIRROR)/linux/utils/util-linux/v$(UTIL_LINUX_VERSION_MAJOR)
+ 

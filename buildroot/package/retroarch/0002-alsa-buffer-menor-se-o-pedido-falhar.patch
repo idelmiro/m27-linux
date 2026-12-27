@@ -1,0 +1,47 @@
+ALSA: tenta um buffer menor quando o pedido falha e devolve o erro verdadeiro.
+Antes, a falha saia como sucesso com pcm NULL, e o alsathread abortava em snd_pcm_writei
+(PS1 no M27, quando o nucleo pede 192 ms).
+
+--- a/audio/common/alsa.c	2026-12-25 09:21:00.314285383 +0000
++++ b/audio/common/alsa.c	2026-12-25 09:21:00.332040359 +0000
+@@ -141,16 +141,33 @@
+    if (new_rate)
+       *new_rate = rate;
+ 
+-   if ((snd_pcm_hw_params_set_buffer_time_near(*pcm, params, &latency_usec, NULL)) < 0)
++   /* Some devices reject long buffers outright: retry with shorter ones, down to 32 ms. */
+    {
+-      RARCH_ERR("[ALSA] Failed to request a buffer time near %uus for %s device \"%s\": %s.\n",
+-            latency_usec,
+-            snd_pcm_stream_name(stream),
+-            snd_pcm_name(*pcm),
+-            snd_strerror(errnum));
++      snd_pcm_hw_params_t *saved = NULL;
++      unsigned wanted            = latency_usec;
+ 
+-      goto error;
++      if ((errnum = snd_pcm_hw_params_malloc(&saved)) < 0)
++         goto error;
++      snd_pcm_hw_params_copy(saved, params);
+ 
++      while ((errnum = snd_pcm_hw_params_set_buffer_time_near(*pcm, params, &latency_usec, NULL)) < 0)
++      {
++         RARCH_WARN("[ALSA] Failed to request a buffer time near %uus for %s device \"%s\": %s.\n",
++               wanted,
++               snd_pcm_stream_name(stream),
++               snd_pcm_name(*pcm),
++               snd_strerror(errnum));
++
++         wanted       = wanted / 4 * 3;
++         latency_usec = wanted;
++         if (wanted < 32000)
++            break;
++         snd_pcm_hw_params_copy(params, saved);
++      }
++
++      snd_pcm_hw_params_free(saved);
++      if (errnum < 0)
++         goto error;
+    }
+ 
+    if ((errnum = snd_pcm_hw_params_set_periods_near(*pcm, params, &periods, NULL)) < 0)

@@ -1,0 +1,25 @@
+#!/bin/sh
+# O launcher abre os jogos por aqui. Com controle na USB-C, ele deixa em controles.cfg quem é o jogador 1 e o 2. Na TV a imagem já nasce deitada, o modo é o de 60 Hz e os jogos 2D saem mais nítidos.
+mais=; sh=; [ -s "${M27_RUN:-/run/m27}/controles.cfg" ] && mais=${M27_RUN:-/run/m27}/controles.cfg
+if [ -e "${M27_RUN:-/run/m27}/tv" ]; then
+	export GL2_GIRO=0
+	E=${M27_ETC:-/etc/m27}; mais="$mais${mais:+|}$E/tv.cfg"
+	export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:$E/tv-som.conf
+	for a in "$@"; do :; done	# o último argumento é o jogo
+	case $a in
+	*/gb/*|*/gbc/*|*/gamegear/*) mais="$mais|$E/pontos.cfg" ;;	# já dão um número inteiro de pontos na TV
+	*/nes/*|*/snes/*|*/megadrive/*|*/mastersystem/*|*/pcengine/*|*/atari2600/*|*/atari7800/*) sh=$E/nitido32.glslp ;;
+	*/gba/*|*/wonderswan/*|*/ngp/*) sh=$E/nitido33.glslp ;;
+	esac
+	[ -n "$sh" ] && mais="$mais|$E/nitido.cfg"
+fi
+if [ -n "$mais" ]; then
+	n=$#; ant=
+	while [ $n -gt 0 ]; do
+		a=$1; shift; n=$((n - 1))
+		[ "$ant" = --appendconfig ] && a="$a${a:+|}$mais"
+		set -- "$@" "$a"; ant=$a
+	done
+fi
+[ -n "$sh" ] && set -- --set-shader "$sh" "$@"
+exec /usr/bin/retroarch "$@"

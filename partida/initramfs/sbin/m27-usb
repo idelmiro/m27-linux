@@ -1,0 +1,24 @@
+#!/bin/busybox sh
+# Sem o sistema: terminal e ADB pelo cabo USB, para consertar o cartão sem tirá-lo.
+exec >/run/usb.log 2>&1
+G=/sys/kernel/config/usb_gadget/m27
+mkdir -p $G/strings/0x409 $G/configs/c.1 $G/functions/acm.0 && cd $G || exit 1
+echo 0x2207 >idVendor
+echo 0x0006 >idProduct
+echo SJGAM >strings/0x409/manufacturer
+echo "M27 (sem sistema)" >strings/0x409/product
+echo M27ATUAL >strings/0x409/serialnumber
+ln -s functions/acm.0 configs/c.1/
+if mkdir functions/ffs.adb; then
+	mkdir -p /dev/usb-ffs/adb
+	mount -t functionfs adb /dev/usb-ffs/adb
+	# os pontos ep1/ep2 só aparecem quando o adbd entrega os descritores
+	for i in 1 2 3 4 5 6 7 8; do [ -e /dev/usb-ffs/adb/ep1 ] && break; sleep 1; done
+	[ -e /dev/usb-ffs/adb/ep1 ] && ln -s functions/ffs.adb configs/c.1/
+fi
+for i in 1 2 3 4 5 6 7 8 9 10; do
+	C=$(ls /sys/class/udc | head -1)
+	[ -n "$C" ] && echo "$C" >UDC && break
+	sleep 1
+done
+mdev -s

@@ -1,0 +1,10 @@
+# Consoles 2D na TV: amplia repetindo os pixels (3 vezes na largura, 2 na altura) e só depois ajusta ao tamanho da tela com
+# suavização. Sai bem mais nítido que suavizar direto. Medido no console: com 3 x 3 no SNES e no Game Gear a placa de
+# vídeo não chega a 60 quadros por segundo. Os filtros prontos que fazem isso numa passada pedem mais precisão do que ela tem.
+shaders = "1"
+shader0 = "nitido.glsl"
+filter_linear0 = "false"
+scale_type_x0 = "source"
+scale_type_y0 = "source"
+scale_x0 = "3.0"
+scale_y0 = "2.0"

@@ -1,0 +1,74 @@
+#!/bin/sh
+# TV pela HDMI. "escolher" decide a tela antes de abrir o menu; "vigiar" acompanha o cabo com o menu aberto.
+#   /run/m27/tv           existe enquanto a TV é a tela em uso
+#   /run/m27/trocar-tela  o menu está mudando de tela
+# Com o menu aberto quem muda de tela é ele mesmo, ao receber USR1, sem fechar: acende a tela nova e só depois apaga a outra.
+D=${M27_DRM:-/sys/class/drm}; R=${M27_RUN:-/run/m27}; B=${M27_LUZ:-/sys/class/backlight}
+# Conectada e, para mudar para ela, com algum modo que a HDMI saiba mostrar: sem modo o menu ficaria sem tela.
+# Com o launcher aberto o kernel nota o cabo mas não lê os modos da TV; "detect" manda ler.
+# Já na TV vale só o cabo, porque a lista pode sumir por um instante quando a tela do console é desligada.
+ligada() {
+	for s in $D/card*-HDMI-A-*/status; do
+		[ "$(cat $s 2>/dev/null)" = connected ] || continue
+		[ -e $R/tv ] && return 0
+		m=${s%status}modes
+		for i in 1 2 3; do [ -n "$(cat $m)" ] && break; [ $i = 1 ] || sleep 0.15; echo detect >$s; done
+		[ "$(cat $s)" = connected ] && [ -n "$(cat $m)" ] && return 0
+	done
+	return 1
+}
+painel() { for s in $D/card*-DSI-*/status; do [ -e $s ] && echo $1 >$s; done; }
+luz() { for b in $B/*/bl_power; do [ -e $b ] && [ "$(cat $b)" != $1 ] && echo $1 >$b; done; }
+# Um silêncio sempre tocando enquanto a TV está em uso: se o som para e volta, a TV chia (ver tv-som.conf).
+silencio() {
+	p=$(cat $R/tv-som.pid 2>/dev/null)
+	if [ "$1" = liga ]; then
+		[ -n "$p" ] && kill -0 $p 2>/dev/null && return
+		ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:${M27_ETC:-/etc/m27}/tv-som.conf aplay -q -D tv -t raw -f S16_LE -c 2 -r 44100 /dev/zero 3<&- 2>>$R/launcher.log &
+		echo $! >$R/tv-som.pid
+	elif [ -n "$p" ]; then
+		kill $p 2>/dev/null; rm -f $R/tv-som.pid
+	fi
+}
+falante() { amixer -q sset Speaker $1 2>/dev/null; }
+
+para_tv() {
+	# os programas usam a primeira tela conectada: com a do console fora, sobra a TV
+	: >$R/tv; luz 4; painel off
+}
+# A luz não é acesa aqui: o kernel a acende quando a imagem do painel está pronta.
+para_console() { silencio desliga; rm -f $R/tv; painel detect; }
+
+case $1 in
+escolher)
+	rm -f $R/trocar-tela
+	if ligada; then para_tv
+	elif [ -e $R/tv ]; then para_console
+	else painel detect
+	fi ;;
+vigiar)
+	# uma linha por segundo e uma a cada mudança do cabo; o kernel já descarta os contatos ruins
+	rm -f $R/cabo; mkfifo $R/cabo; m27-cabo >$R/cabo & exec 3<$R/cabo; rm -f $R/cabo
+	n=0
+	while read -r _ <&3; do
+		if [ -e $R/tv ]; then
+			# o launcher religa o alto-falante quando abre
+			luz 4; falante off; silencio liga
+			ligada && { n=0; continue; }
+			n=$((n + 1))
+			if pidof retroarch >/dev/null; then
+				# a TV pode sumir por um instante; depois disso não há onde mostrar o jogo
+				[ $n -ge 3 ] || continue
+				para_console; killall -q retroarch     # ao fim do jogo o menu já abre no console
+				continue
+			fi
+			: >$R/trocar-tela; para_console
+		else
+			# na tela do console o jogo continua, e a troca espera ele acabar
+			n=0; ligada && ! pidof retroarch >/dev/null || continue
+			: >$R/trocar-tela; para_tv
+		fi
+		killall -q -USR1 m27-launcher
+	done ;;
+*) echo "uso: m27-tv escolher|vigiar" >&2; exit 1 ;;
+esac

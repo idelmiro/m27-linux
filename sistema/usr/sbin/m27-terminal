@@ -1,0 +1,3 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/tmp PS1='m27:\w# '
+cd /tmp; exec sh

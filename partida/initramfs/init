@@ -1,0 +1,28 @@
+#!/bin/busybox sh
+# Primeiro programa do Linux: mostra "Carregando", acha o sistema no cartão e passa para ele.
+export PATH=/bin:/sbin HOME=/root TERM=linux
+B=/bin/busybox
+$B mkdir -p /proc /sys /dev /run /tmp /root
+$B --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts
+mount -t configfs config /sys/kernel/config 2>/dev/null
+mount -t debugfs debug /sys/kernel/debug 2>/dev/null
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+exec </dev/null >/run/init.log 2>&1
+[ -e /dev/ptmx ] || ln -s pts/ptmx /dev/ptmx
+hostname m27
+ifconfig lo up
+# a luz da tela sobe devagar enquanto o contorno claro da partida some
+m27carregando
+. /sbin/m27-raiz
+m27_raiz
+# Só chega aqui se o cartão não tem o sistema. O m27carregando mostra o aviso, e o terminal pelo cabo USB fica aberto.
+: >/run/sem-sistema
+mdev -s
+echo heartbeat >/sys/class/leds/alavancas/trigger
+exec /bin/init

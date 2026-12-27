@@ -1,0 +1,24 @@
+#!/bin/sh
+# O sistema fica numa partição pequena (ext4, só leitura) e os jogos na última do cartão, em exFAT,
+# que abre em Windows, Linux e Mac. Chamado pelo m27-inicio: o ramdisk deixou em /jogos a partição do sistema.
+# Se a área de jogos ainda não existe ou não abre, /jogos fica na RAM e o launcher mostra o preparo (m27-preparar).
+R=/run/m27; S=$R/sistema
+D=$(sed -n 's/^\/dev\/\([^ ]*\) \/jogos .*/\1/p' /proc/mounts | head -1)
+mkdir -p $S; mount --move /jogos $S && mount -o remount,ro $S || echo "m27: a particao do sistema nao mudou de lugar"
+# a área de jogos é a partição que começa mais adiante no mesmo cartão
+A=$(for p in /sys/class/block/$D/../*/start; do read -r i <$p; p=${p%/start}; echo "$i ${p##*/}"; done | sort -n | tail -1 | cut -d' ' -f2)
+echo "/dev/$A" >$R/area-dev
+abre() {
+	T=$(blkid /dev/$A | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')
+	case $T in
+	exfat)	# marca de "não foi fechado direito" (VolumeFlags, bit 1): só então vale o tempo de conferir
+		[ $(($(hexdump -s 106 -n 1 -e '1/1 "%d"' /dev/$A) & 2)) = 0 ] || { echo "m27: conferindo a area de jogos"; fsck.exfat -y /dev/$A; }
+		mount -t exfat -o noatime,umask=0 /dev/$A /jogos ;;
+	vfat) fsck.vfat -a /dev/$A; mount -t vfat -o noatime,utf8,umask=0 /dev/$A /jogos ;;
+	*) return 1 ;;
+	esac
+}
+if [ -f $S/preparar ]; then E=; elif abre; then exit 0; else E=abrir; fi
+mount -t tmpfs -o size=32m tmpfs /jogos
+{ echo etapa=0; [ -n "$E" ] && echo erro=$E; } >$R/preparo
+echo "m27: area de jogos em $A: ${E:-cartao novo}"

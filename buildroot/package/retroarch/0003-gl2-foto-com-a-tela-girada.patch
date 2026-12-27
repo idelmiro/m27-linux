@@ -1,0 +1,34 @@
+--- a/gfx/drivers/gl2.c	2026-12-26 17:56:52.898593273 +0000
++++ b/gfx/drivers/gl2.c	2026-12-26 17:56:52.943837280 +0000
+@@ -2464,6 +2464,31 @@
+    glReadBuffer(GL_BACK);
+ #endif
+ 
++   /* Tela girada: a area lida e' outra e os pontos voltam para a posicao deitada. */
++   if (gl2_giro)
++   {
++      GLint    x = (gl->vp.x > 0) ? gl->vp.x : 0;
++      GLint    y = (gl->vp.y > 0) ? gl->vp.y : 0;
++      GLsizei  w = (gl->vp.width  > gl->video_width)  ? gl->video_width  : gl->vp.width;
++      GLsizei  h = (gl->vp.height > gl->video_height) ? gl->video_height : gl->vp.height;
++      unsigned u, v, larg = w, alt = h;
++      uint32_t *out       = (uint32_t*)src;
++      uint32_t *em_pe     = (uint32_t*)malloc((size_t)larg * alt * sizeof(uint32_t));
++
++      if (!em_pe)
++         return;
++      gl2_na_tela = true;
++      gl2_giro_area(&x, &y, &w, &h);
++      glReadPixels(x, y, w, h, (GLenum)fmt, (GLenum)type, em_pe);
++      for (v = 0; v < alt; v++)
++         for (u = 0; u < larg; u++)
++            out[v * larg + u] = gl2_giro == 1
++               ? em_pe[(larg - 1 - u) * alt + v]
++               : em_pe[u * alt + (alt - 1 - v)];
++      free(em_pe);
++      return;
++   }
++
+    glReadPixels(
+          (gl->vp.x > 0) ? gl->vp.x : 0,
+          (gl->vp.y > 0) ? gl->vp.y : 0,

@@ -1,0 +1,6 @@
+config BR2_PACKAGE_LR_GENESISPLUSGX
+	bool "lr-genesisplusgx"
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_ZLIB
+	help
+	  Mega Drive, Master System, Game Gear e Sega CD. Nucleo libretro.

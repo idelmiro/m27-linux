@@ -1,0 +1,4 @@
+#!/bin/sh
+# O seletor de partida arma o watchdog: se ninguém o alimentar, o console reinicia.
+[ -c /dev/watchdog ] && exec watchdog -F -T 30 -t 5 /dev/watchdog
+exec sleep 3600

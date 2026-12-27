@@ -1,0 +1,27 @@
+#!/bin/sh
+# Mantém o launcher aberto. O init chama este script de novo sempre que ele termina.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/jogos/.m27 XDG_RUNTIME_DIR=/run
+R=/run/m27; read -r F 2>/dev/null <$R/falhas || F=0
+. /etc/m27/m27.env
+# Ajustes de quem usa o cartão. Se o launcher já fechou três vezes logo ao abrir, a culpa pode ser deles: abre sem.
+[ -f /jogos/.m27/m27.env ] && [ $F -lt 3 ] && . /jogos/.m27/m27.env
+if [ $F = 3 ]; then mv /jogos/.m27/launcher.conf /jogos/.m27/launcher.conf.ruim; echo 4 >$R/falhas; F=4; fi
+marca() { read -r u _ </proc/uptime; echo "$u $1" >>$R/tempos.txt; }
+marca menu
+# o cabo USB sobe antes do menu, para o terminal continuar alcançável se algo travar
+i=0; while [ ! -e $R/usb-pronto ] && [ $i -lt 80 ]; do usleep 50000; i=$((i+1)); done
+marca usb
+export M27_RETROARCH=/usr/sbin/m27-retroarch M27_PORT=/usr/sbin/m27-port
+m27-tv escolher; marca tela
+# na partida a tela está com o m27carregando; ele a entrega, sem apagar a mensagem, quando vê este arquivo
+if pidof m27carregando >/dev/null; then
+	: >$R/abrir-tela; i=0; while [ -e $R/abrir-tela ] && [ $i -lt 100 ]; do usleep 10000; i=$((i+1)); done
+	rm -f $R/abrir-tela; marca entregue
+fi
+m27-tv vigiar & V=$!
+read -r A _ </proc/uptime
+/usr/bin/m27-launcher >>$R/launcher.log 2>&1; E=$?
+read -r B _ </proc/uptime; kill $V 2>/dev/null
+echo "m27-menu: o launcher fechou, saida $E" >>$R/launcher.log
+if [ $E = 0 ] || [ $((${B%.*} - ${A%.*})) -gt 20 ]; then echo 0 >$R/falhas; else echo $((F + 1)) >$R/falhas; fi
+sleep 1     # se falhar sem parar, não ocupa o processador

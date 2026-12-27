@@ -1,0 +1,6 @@
+::sysinit:/sbin/m27-inicio
+::respawn:/sbin/m27-vigia
+::respawn:/sbin/m27-menu
+::respawn:/sbin/m27-serial
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/m27-fim

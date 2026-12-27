@@ -1,0 +1,50 @@
+#!/bin/sh
+# m27-preparar IDIOMA: cria a área de jogos num cartão novo, do tamanho que o cartão tiver, e diz em /run/m27/preparo
+# em que etapa está. O launcher o chama depois da escolha do idioma e mostra o andamento. APAGA a área de jogos.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin; exec >/dev/kmsg 2>&1
+R=/run/m27; S=$R/sistema; read -r A <$R/area-dev || exit 1
+[ -b "$A" ] && [ -f $S/.m27-sistema ] && [ -e $R/preparo ] || exit 1
+P=/sys/class/block/${A##*/}; N=$(cat $P/size); I=$(cat $P/start)
+D=/dev/$(basename "$(dirname "$(readlink -f $P)")")
+etapa=0; livre=0; area=0; cartao=$(($(cat /sys/class/block/${D##*/}/size) / 2))
+diz() { printf 'etapa=%s\ncartao=%s\narea=%s\nlivre=%s\n' $etapa $cartao $area $livre >$R/preparo.novo; [ -n "$1" ] && echo "erro=$1" >>$R/preparo.novo; mv $R/preparo.novo $R/preparo; }
+falha() { trap - EXIT; echo "m27: preparo parou na etapa $etapa: $1"; diz ${2:-criar}; exit 1; }
+trap 'falha "fim inesperado"' EXIT
+passo() { etapa=$1; diz; echo "m27: preparo, etapa $1, $(cut -d' ' -f1 /proc/uptime) s"; }
+
+passo 1   # um cartão falso aceita gravar além do fim e devolve outra coisa: marcas diferentes, do começo ao fim
+K=$(($(dd if=/dev/urandom bs=2 count=1 2>/dev/null | hexdump -e '1/2 "%d"')))
+marca() { printf 'M27 %05d %05d %4000s' $K $1 .; }
+lugar() { echo $(((N / 8 - 1) * $1 / 16)); }
+for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do marca $i | dd of=$A bs=4096 seek=$(lugar $i) conv=notrunc 2>/dev/null || falha "gravacao $i" teste; done
+sync; echo 3 >/proc/sys/vm/drop_caches
+for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+	[ "$(dd if=$A bs=4096 skip=$(lugar $i) count=1 2>/dev/null | head -c 15)" = "$(marca $i | head -c 15)" ] || falha "leitura $i" teste
+done
+
+area=$((N / 2)); passo 2
+mkfs.exfat -L JOGOS $A || falha "mkfs.exfat"
+mkdir -p $R/nova && mount -t exfat -o noatime,umask=0 $A $R/nova || falha "mount"
+umount -l /jogos; mount --move $R/nova /jogos || falha "troca de lugar"
+
+passo 3
+. m27-pastas
+printf 'idioma=%s\n' "${1:-pt}" >/jogos/.m27/launcher.conf
+
+passo 4   # fecha, confere e abre de novo, para provar que o que foi gravado está mesmo lá
+mountpoint -q /jogos/bios/PPSSPP && umount /jogos/bios/PPSSPP
+sync; umount /jogos || falha "umount"; echo 3 >/proc/sys/vm/drop_caches
+fsck.exfat -n $A || falha "fsck.exfat"
+mount -t exfat -o noatime,umask=0 $A /jogos && [ -s /jogos/.m27/launcher.conf ] && [ -d /jogos/snes/fundos ] || falha "abrir de novo"
+# tabela do setor 0: é por ela que o computador acha a área de jogos num leitor; o console não a usa
+le() { printf '\\x%02x\\x%02x\\x%02x\\x%02x' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)); }
+[ "$(dd if=$D bs=1 skip=440 count=4 2>/dev/null | hexdump -e '1/4 "%d"')" != 0 ] || dd if=/dev/urandom of=$D bs=1 count=4 seek=440 conv=notrunc 2>/dev/null
+[ $N -lt 4294967296 ] || N=4294967295
+printf "\\x00\\xfe\\xff\\xff\\x07\\xfe\\xff\\xff$(le $I)$(le $N)" | dd of=$D bs=1 seek=446 conv=notrunc 2>/dev/null
+printf '\x55\xaa' | dd of=$D bs=1 seek=510 conv=notrunc,fsync 2>/dev/null
+[ "$(dd if=$D bs=1 skip=450 count=1 2>/dev/null | hexdump -e '1/1 "%d"')" = 7 ] || falha "tabela do cartao"
+if [ -f $S/preparar ]; then mount -o remount,rw $S; rm -f $S/preparar; sync; mount -o remount,ro $S; [ ! -f $S/preparar ] || falha "marca do cartao novo"; fi
+. m27-pastas
+livre=$(df -Pk /jogos | awk 'END{print $4}'); trap - EXIT
+passo 5
+: >$R/jogos-pronta

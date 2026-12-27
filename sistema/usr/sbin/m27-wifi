@@ -1,0 +1,95 @@
+#!/bin/sh
+# Wi-Fi: cuida do adaptador USB quando ele aparece na USB-C (no hub com carregador; quem troca o papel da porta é o m27-porta).
+# O launcher pede em /run/m27/wifi-pedido (buscar, ligar, esquecer) e lê a resposta em wifi (estado) e wifi-redes (lista).
+# Uma rede só é guardada, em /jogos/.m27/wifi.conf, e só depois de a conexão dar certo.
+R=${M27_TMP:-/run/m27}; C=${M27_WIFI_CONF:-/jogos/.m27/wifi.conf}; W=/run/wpa; N=$R/wifi-novo.conf; G=$R/wpa.log
+exec 2>>$R/wifi.log
+I=; estado=sem; ssid=; ip=; busca=0; WP=; DP=; antes=
+diz() { read -r u _ </proc/uptime; echo "$u $*" >&2; }
+cli() { wpa_cli -p $W -i $I "$@"; }
+mostra() {
+	m="estado=$estado
+ssid=$ssid
+ip=$ip
+busca=$busca"
+	[ "$m" = "$antes" ] && return
+	antes=$m; printf '%s\n' "$m" >$R/wifi.novo && mv $R/wifi.novo $R/wifi
+	diz "$estado busca=$busca $ip"
+}
+solta() {
+	[ -n "$DP" ] && kill $DP 2>/dev/null; [ -n "$WP" ] && kill $WP 2>/dev/null && wait $WP 2>/dev/null; DP=; WP=; ip=; ssid=
+	[ -e /sys/class/net/$I ] && ip addr flush dev $I
+}
+# abre o wpa_supplicant com a rede do arquivo $1 (ou nenhuma)
+abre() {
+	solta; (umask 077; { echo "ctrl_interface=$W"; [ -f "$1" ] && cat "$1"; } >$R/wpa.conf)
+	: >$G; wpa_supplicant -i $I -c $R/wpa.conf >>$G 2>&1 & WP=$!
+	i=0; while [ ! -S $W/$I ] && [ $i -lt 100 ] && kill -0 $WP 2>/dev/null; do usleep 100000; i=$((i+1)); done
+	[ -S $W/$I ]
+}
+ligada() { cli status >$R/wpa.st && grep -qx wpa_state=COMPLETED $R/wpa.st; }
+dhcp() { [ -n "$DP" ] && kill -0 $DP 2>/dev/null && return; udhcpc -f -i $I -t 5 -T 2 -A 5 -x hostname:m27 >/dev/null & DP=$!; }
+olha_ip() { ip=$(ip -4 -o addr show dev $I | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -1); }
+confere() {
+	if ligada; then
+		ssid=$(sed -n 's/^ssid=//p' $R/wpa.st); dhcp; olha_ip
+		[ -n "$ip" ] && estado=ligado || case $estado in ligado|livre) estado=conectando ;; esac
+	else
+		case $estado in ligado|conectando|livre) [ -f $C ] && estado=conectando || estado=livre ;; esac; ssid=; ip=
+	fi
+	mostra
+}
+buscar() {
+	busca=1; mostra; cli scan >/dev/null; sleep 5     # os 13 canais levam uns 3 s
+	for i in 1 2; do
+		cli scan_results | awk -F'\t' 'NF >= 5 && $1 ~ /:/ { print $3 "\t" $4 "\t" $5 }' >$R/redes.novo
+		[ -s $R/redes.novo ] && break; sleep 4
+	done
+	mv $R/redes.novo $R/wifi-redes
+	busca=0; mostra
+}
+ligar() {
+	estado=conectando; ssid=; ip=; mostra; r=falhou
+	if abre $N; then
+		i=0; while [ $i -lt 50 ]; do
+			ligada && { r=semip; break; }
+			grep -q 'reason=WRONG_KEY' $G && { r=senha; break; }
+			usleep 500000; i=$((i+1))
+		done
+	fi
+	if [ $r = semip ]; then
+		dhcp; i=0; while [ $i -lt 40 ] && [ $r = semip ]; do olha_ip; [ -n "$ip" ] && r=ligado || usleep 500000; i=$((i+1)); done
+	fi
+	if [ $r = ligado ]; then (umask 077; cp $N $C.novo) && sync && mv $C.novo $C; confere; else abre $C; estado=$r; mostra; fi
+	rm -f $N
+}
+adaptador() {
+	for p in /sys/class/net/*/phy80211; do [ -e $p ] && I=${p%/phy80211} && I=${I##*/} && return 0; done; return 1
+}
+trap 'solta; exit' TERM
+mostra
+while :; do
+	if ! adaptador; then sleep 2; continue; fi
+	n=$I; sleep 2; adaptador && [ $I = $n ] || continue     # o udev troca o nome logo que ele aparece
+	diz "adaptador $I"; ip link set $I up
+	estado=livre; [ -f $C ] && estado=conectando
+	if ! abre $C; then diz "o wpa_supplicant nao abriu: $(tail -3 $G)"; solta; sleep 5; continue; fi
+	buscar     # a janela do Wi-Fi já abre com a lista
+	n=0; while [ -e /sys/class/net/$I ]; do
+		if [ -e $R/wifi-pedido ]; then
+			read -r p <$R/wifi-pedido; rm -f $R/wifi-pedido
+			case $p in
+			buscar) buscar ;;
+			ligar) [ -f $N ] && ligar ;;
+			esquecer) rm -f $C; sync; abre ""; estado=livre; mostra ;;
+			esac
+			n=0
+		fi
+		if [ $n = 0 ]; then
+			confere; kill -0 $WP 2>/dev/null || break
+			pidof retroarch >/dev/null && { sleep 10; continue; }     # durante o jogo, quase não gasta processador
+		fi
+		n=$(((n+1)%6)); usleep 500000
+	done
+	diz "adaptador saiu"; solta; estado=sem; mostra; rm -f $R/wifi-redes
+done

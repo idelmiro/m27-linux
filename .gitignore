@@ -1,0 +1,8 @@
+build/
+__pycache__/
+launcher/sdl/pc/
+launcher/sdl/arm/
+launcher/teste/raiz/
+*.img
+*.img.gz
+*.sqfs

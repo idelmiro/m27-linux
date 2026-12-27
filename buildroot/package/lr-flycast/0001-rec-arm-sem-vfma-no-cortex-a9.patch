@@ -1,0 +1,15 @@
+O recompilador usava VFMA (VFPv4) no FMAC do SH4. O Cortex-A9 so tem VFPv3 e
+fecha com instrucao invalida. VMLA faz a mesma conta com um arredondamento a mais.
+
+--- a/core/rec-ARM/rec_arm.cpp	2026-12-25 21:57:50.665619516 +0000
++++ b/core/rec-ARM/rec_arm.cpp	2026-12-25 21:57:50.670231513 +0000
+@@ -1956,7 +1956,8 @@
+ 				}
+ 				if (!rd.Is(rs1))
+ 					Vmov(rd, rs1);
+-				Vfma(rd, rs2, rs3);
++				// o Cortex-A9 (VFPv3) nao tem VFMA
++				Vmla(rd, rs2, rs3);
+ 			}
+ 			break;
+ 

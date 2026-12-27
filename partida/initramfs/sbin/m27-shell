@@ -1,0 +1,5 @@
+#!/bin/busybox sh
+export PATH=/bin:/sbin HOME=/root PS1='m27:\w# '
+cd /root
+echo "O cartao esta sem o sistema (m27-jogos.sqfs na particao 10)."
+exec sh

@@ -1,0 +1,4 @@
+#!/bin/busybox sh
+# Terminal de root na serial do cabo USB, sem senha.
+until [ -c /dev/ttyGS0 ]; do sleep 2; mdev -s; done
+exec getty -n -l /sbin/m27-shell -L 115200 ttyGS0 vt100

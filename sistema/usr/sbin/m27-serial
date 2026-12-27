@@ -1,0 +1,6 @@
+#!/bin/sh
+# terminal pelo cabo USB (hvc0 e ttyAMA0 só existem no emulador)
+for t in ttyGS0 hvc0 ttyAMA0; do
+	[ -c /dev/$t ] && exec getty -n -l /usr/sbin/m27-terminal -L 115200 $t vt100
+done
+sleep 5

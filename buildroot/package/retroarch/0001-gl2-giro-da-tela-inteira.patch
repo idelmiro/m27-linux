@@ -1,0 +1,200 @@
+--- a/gfx/drivers/gl2.c	2026-12-25 04:46:32.821170479 +0000
++++ b/gfx/drivers/gl2.c	2026-12-25 04:46:32.823137577 +0000
+@@ -139,7 +139,7 @@
+ #define gl2_check_fb_status(target) glCheckFramebufferStatusOES(target)
+ #define gl2_gen_fb(n, ids)   glGenFramebuffersOES(n, ids)
+ #define gl2_delete_fb(n, fb) glDeleteFramebuffersOES(n, fb)
+-#define gl2_bind_fb(id)      glBindFramebufferOES(RARCH_GL_FRAMEBUFFER, id)
++#define gl2_bind_fb(id)      do { gl2_na_tela = ((id) == 0); glBindFramebufferOES(RARCH_GL_FRAMEBUFFER, id); } while (0)
+ #define gl2_gen_rb           glGenRenderbuffersOES
+ #define gl2_bind_rb          glBindRenderbufferOES
+ #define gl2_fb_rb            glFramebufferRenderbufferOES
+@@ -151,7 +151,7 @@
+ #define gl2_check_fb_status(target) glCheckFramebufferStatusEXT(target)
+ #define gl2_gen_fb(n, ids)   glGenFramebuffersEXT(n, ids)
+ #define gl2_delete_fb(n, fb) glDeleteFramebuffersEXT(n, fb)
+-#define gl2_bind_fb(id)      glBindFramebufferEXT(RARCH_GL_FRAMEBUFFER, id)
++#define gl2_bind_fb(id)      do { gl2_na_tela = ((id) == 0); glBindFramebufferEXT(RARCH_GL_FRAMEBUFFER, id); } while (0)
+ #define gl2_gen_rb           glGenRenderbuffersEXT
+ #define gl2_bind_rb          glBindRenderbufferEXT
+ #define gl2_fb_rb            glFramebufferRenderbufferEXT
+@@ -164,7 +164,7 @@
+ #define gl2_check_fb_status(target) glCheckFramebufferStatus(target)
+ #define gl2_gen_fb(n, ids)   glGenFramebuffers(n, ids)
+ #define gl2_delete_fb(n, fb) glDeleteFramebuffers(n, fb)
+-#define gl2_bind_fb(id)      glBindFramebuffer(RARCH_GL_FRAMEBUFFER, id)
++#define gl2_bind_fb(id)      do { gl2_na_tela = ((id) == 0); glBindFramebuffer(RARCH_GL_FRAMEBUFFER, id); } while (0)
+ #define gl2_gen_rb           glGenRenderbuffers
+ #define gl2_bind_rb          glBindRenderbuffer
+ #define gl2_fb_rb            glFramebufferRenderbuffer
+@@ -173,6 +173,65 @@
+ 
+ #endif
+ 
++/* Giro da tela inteira para painéis montados em pé (variável GL2_GIRO: 1 = 90 graus, 3 = 270).
++ * Tudo no driver trabalha em coordenadas deitadas; a conversão só acontece aqui e só quando o
++ * destino é a tela. Passadas em FBO não giram. Não custa uma passada extra na GPU. */
++static int      gl2_giro      = 0;
++static bool     gl2_na_tela   = true;
++static unsigned gl2_giro_larg = 0;   /* tamanho deitado */
++static unsigned gl2_giro_alt  = 0;
++
++static void gl2_giro_ler(void)
++{
++   const char *v = getenv("GL2_GIRO");
++   gl2_giro      = (v && (*v == '1' || *v == '3')) ? *v - '0' : 0;
++   gl2_na_tela   = true;
++}
++
++static void gl2_giro_tamanho(unsigned *larg, unsigned *alt)
++{
++   if (gl2_giro)
++   {
++      unsigned t = *larg;
++      *larg      = *alt;
++      *alt       = t;
++   }
++   gl2_giro_larg = *larg;
++   gl2_giro_alt  = *alt;
++}
++
++static void gl2_giro_area(GLint *x, GLint *y, GLsizei *w, GLsizei *h)
++{
++   GLint   ox = *x, oy = *y;
++   GLsizei ow = *w;
++   if (!gl2_giro || !gl2_na_tela)
++      return;
++   if (gl2_giro == 1)
++   {
++      *x = oy;
++      *y = (GLint)gl2_giro_larg - ox - ow;
++   }
++   else
++   {
++      *x = (GLint)gl2_giro_alt - oy - *h;
++      *y = ox;
++   }
++   *w = *h;
++   *h = ow;
++}
++
++static void gl2_viewport(GLint x, GLint y, GLsizei w, GLsizei h)
++{
++   gl2_giro_area(&x, &y, &w, &h);
++   glViewport(x, y, w, h);
++}
++
++static void gl2_scissor(GLint x, GLint y, GLsizei w, GLsizei h)
++{
++   gl2_giro_area(&x, &y, &w, &h);
++   glScissor(x, y, w, h);
++}
++
+ #ifndef GL_SYNC_GPU_COMMANDS_COMPLETE
+ #define GL_SYNC_GPU_COMMANDS_COMPLETE     0x9117
+ #endif
+@@ -514,7 +573,7 @@
+    if (!draw->coords->lut_tex_coord)
+       draw->coords->lut_tex_coord = &gl2_tex_coords[0];
+ 
+-   glViewport(draw->x, draw->y, draw->width, draw->height);
++   gl2_viewport(draw->x, draw->y, draw->width, draw->height);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)draw->texture);
+ 
+    gl->shader->set_coords(gl->shader_data, draw->coords);
+@@ -616,7 +675,7 @@
+       int x, int y,
+       unsigned width, unsigned height)
+ {
+-   glScissor(x, video_height - y - height, width, height);
++   gl2_scissor(x, video_height - y - height, width, height);
+    glEnable(GL_SCISSOR_TEST);
+ #ifdef MALI_BUG
+    /* TODO/FIXME: If video width/height changes between
+@@ -636,7 +695,7 @@
+       unsigned video_width,
+       unsigned video_height)
+ {
+-   glScissor(0, 0, video_width, video_height);
++   gl2_scissor(0, 0, video_width, video_height);
+    glDisable(GL_SCISSOR_TEST);
+ #ifdef MALI_BUG
+    scissor_set_rectangle(0, video_width - 1, 0, video_height - 1, 0);
+@@ -1255,6 +1314,20 @@
+    matrix_4x4_ortho(gl->mvp_no_rot, ortho->left, ortho->right,
+          ortho->bottom, ortho->top, ortho->znear, ortho->zfar);
+ 
++   if (gl2_giro && gl2_na_tela)
++   {
++      static math_matrix_4x4 giro = {
++         { 0.0f, 0.0f, 0.0f, 0.0f,
++           0.0f, 0.0f, 0.0f, 0.0f,
++           0.0f, 0.0f, 1.0f, 0.0f,
++           0.0f, 0.0f, 0.0f, 1.0f }
++      };
++      math_matrix_4x4 reta         = gl->mvp_no_rot;
++      MAT_ELEM_4X4(giro, 0, 1)     = gl2_giro == 1 ?  1.0f : -1.0f;
++      MAT_ELEM_4X4(giro, 1, 0)     = gl2_giro == 1 ? -1.0f :  1.0f;
++      matrix_4x4_multiply(gl->mvp_no_rot, giro, reta);
++   }
++
+    if (!allow_rotate)
+    {
+       gl->mvp = gl->mvp_no_rot;
+@@ -1308,7 +1381,7 @@
+       gl->vp.height = vp_height;
+    }
+ 
+-   glViewport(gl->vp.x, gl->vp.y, gl->vp.width, gl->vp.height);
++   gl2_viewport(gl->vp.x, gl->vp.y, gl->vp.width, gl->vp.height);
+    gl2_set_projection(gl, &default_ortho, allow_rotate);
+ 
+    /* Set last backbuffer viewport. */
+@@ -2734,7 +2807,7 @@
+    glEnable(GL_BLEND);
+ 
+    if (gl->flags & GL2_FLAG_OVERLAY_FULLSCREEN)
+-      glViewport(0, 0, width, height);
++      gl2_viewport(0, 0, width, height);
+ 
+    /* Ensure that we reset the attrib array. */
+    gl->shader->use(gl, gl->shader_data,
+@@ -2760,7 +2833,7 @@
+    gl->coords.color     = gl->white_color_ptr;
+    gl->coords.vertices  = 4;
+    if (gl->flags & GL2_FLAG_OVERLAY_FULLSCREEN)
+-      glViewport(gl->vp.x, gl->vp.y, gl->vp.width, gl->vp.height);
++      gl2_viewport(gl->vp.x, gl->vp.y, gl->vp.width, gl->vp.height);
+ }
+ #endif
+ 
+@@ -3332,9 +3405,9 @@
+ 
+    if (gl->flags & GL2_FLAG_MENU_TEXTURE_FULLSCREEN)
+    {
+-      glViewport(0, 0, width, height);
++      gl2_viewport(0, 0, width, height);
+       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+-      glViewport(gl->vp.x, gl->vp.y, gl->vp.width, gl->vp.height);
++      gl2_viewport(gl->vp.x, gl->vp.y, gl->vp.width, gl->vp.height);
+    }
+    else
+       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+@@ -4432,6 +4505,9 @@
+       gl->ctx_driver->get_video_size(gl->ctx_data,
+             &mode_width, &mode_height);
+ 
++   gl2_giro_ler();
++   gl2_giro_tamanho(&mode_width, &mode_height);
++
+ #if defined(DINGUX)
+    mode_width     = 320;
+    mode_height    = 240;
+@@ -4639,6 +4715,7 @@
+ 
+    gl->ctx_driver->check_window(gl->ctx_data,
+          &quit, &resize, &temp_width, &temp_height);
++   gl2_giro_tamanho(&temp_width, &temp_height);
+ 
+ #ifdef __WINRT__
+    if (is_running_on_xbox())

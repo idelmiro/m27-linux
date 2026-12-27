@@ -1,0 +1,7 @@
+#!/bin/busybox sh
+# Este adbd escreve sem parar no terminal; guardar isso encheria a memória.
+exec >/dev/null 2>&1
+# Sem ro.secure=0 aqui, o adbd do Android 4.4 largaria o root.
+cp /etc/propriedades /dev/__properties__ && chmod 644 /dev/__properties__
+until [ -e /dev/usb-ffs/adb/ep0 ]; do sleep 1; done
+exec /sbin/adbd

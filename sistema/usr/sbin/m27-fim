@@ -1,0 +1,4 @@
+#!/bin/sh
+# Última coisa a rodar antes de reiniciar.
+killall -q retroarch m27-launcher umtprd; sleep 1; sync
+umount /jogos/bios/PPSSPP 2>/dev/null; umount /jogos 2>/dev/null || mount -o remount,ro /jogos

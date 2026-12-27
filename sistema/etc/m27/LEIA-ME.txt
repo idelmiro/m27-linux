@@ -1,0 +1,22 @@
+M27 LINUX
+
+PT  Copie os jogos para a pasta do sistema deles: snes, nes, gba, psx, megadrive...
+    Dentro de cada uma:  imagens = capas   fundos = arte de fundo do modo Destaque
+    A imagem deve ter o mesmo nome do jogo (Meu Jogo.sfc -> Meu Jogo.png ou .jpg).
+    bios = BIOS dos emuladores   salvos e estados = seus saves   fotos = capturas de tela
+    ports = programas feitos para o console (cada um tem um arquivo .port; ver o manual)
+    Antes de tirar o cartão ou o cabo, use "Ejetar" no computador.
+
+EN  Copy games into the folder of their system: snes, nes, gba, psx, megadrive...
+    Inside each one:  imagens = box art   fundos = background art for the Featured home style
+    The picture must have the same name as the game (My Game.sfc -> My Game.png or .jpg).
+    bios = emulator BIOS files   salvos and estados = your saves   fotos = screenshots
+    ports = programs made for the console (each one has a .port file; see the manual)
+    Use "Eject" on the computer before removing the card or the cable.
+
+ES  Copia los juegos en la carpeta de su sistema: snes, nes, gba, psx, megadrive...
+    Dentro de cada una:  imagens = carátulas   fundos = arte de fondo del modo Destacado
+    La imagen debe tener el mismo nombre que el juego (Mi Juego.sfc -> Mi Juego.png o .jpg).
+    bios = BIOS de los emuladores   salvos y estados = tus partidas   fotos = capturas
+    ports = programas hechos para la consola (cada uno tiene un archivo .port; ver el manual)
+    Usa "Expulsar" en el ordenador antes de quitar la tarjeta o el cable.

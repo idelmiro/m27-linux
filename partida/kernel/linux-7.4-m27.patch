@@ -1,0 +1,2689 @@
+--- a/arch/arm/Kconfig.debug	2026-12-20 20:38:16.000000000 +0000
++++ b/arch/arm/Kconfig.debug	2026-12-26 20:15:01.626666434 +0000
+@@ -1806,7 +1806,6 @@
+ 
+ config DEBUG_UNCOMPRESS
+ 	bool "Enable decompressor debugging via DEBUG_LL output"
+-	depends on !ARCH_MULTIPLATFORM
+ 	depends on !(ARCH_FOOTBRIDGE || ARCH_RPC || ARCH_SA1100)
+ 	depends on DEBUG_LL && !DEBUG_OMAP2PLUS_UART && \
+ 		     (!DEBUG_TEGRA_UART || !ZBOOT_ROM) && \
+--- a/arch/arm/boot/dts/rockchip/Makefile	2026-12-20 20:38:16.000000000 +0000
++++ b/arch/arm/boot/dts/rockchip/Makefile	2026-12-26 20:15:01.626848191 +0000
+@@ -19,6 +19,7 @@
+ 	rk3188-bqedison2qc.dtb \
+ 	rk3188-px3-evb.dtb \
+ 	rk3188-radxarock.dtb \
++	rk3188-sjgam-m27.dtb \
+ 	rk3228-evb.dtb \
+ 	rk3229-evb.dtb \
+ 	rk3229-xms6.dtb \
+--- a/arch/arm/boot/dts/rockchip/rk3188-sjgam-m27.dts	1970-01-01 00:00:00.000000000 +0000
++++ b/arch/arm/boot/dts/rockchip/rk3188-sjgam-m27.dts	2026-12-26 20:47:07.596253296 +0000
+@@ -0,0 +1,393 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * SJGAM M27 (placa R10-V2.3), RASCUNHO para o Linux mainline. Compila, mas NUNCA foi testado no console.
++ * Falta a tela (RK616 + painel DSI) e o som (codec do RK616), que não têm driver no mainline.
++ */
++
++/dts-v1/;
++#include <dt-bindings/input/input.h>
++#include "rk3188.dtsi"
++
++/ {
++	model = "SJGAM M27";
++	compatible = "sjgam,m27", "rockchip,rk3188";
++
++	aliases {
++		mmc0 = &mmc0;
++	};
++
++	chosen {
++		bootargs = "console=ttyS2,1500000n8 earlyprintk ignore_loglevel panic=5 blkdevparts=mmcblk0:4M@8M(misc),12M(kernel),16M(boot),28M(recovery),64M(backup),128M(cache),512M(userdata),4M(metadata),4M(kpanic),512M(system),-(user)";
++		stdout-path = "serial2:115200n8";
++	};
++
++	memory@60000000 {
++		device_type = "memory";
++		/* 512 MB menos o último 1 MB: ler o fim da RAM com o L2 ligado trava o barramento */
++		reg = <0x60000000 0x1ff00000>;	/* 512 MB */
++	};
++
++	vcc18_adc: regulator-adc {	/* 1,8 V: valor usual do RK3188, nao medido no M27 */
++		compatible = "regulator-fixed";
++		regulator-name = "vcc18_adc";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-always-on;
++	};
++
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		/* fora do que o kernel de fabrica usa: kernel carregado pela RAM e diario inicial */
++		m27@7d800000 {
++			reg = <0x7d800000 0x1900000>;
++			no-map;
++		};
++
++		/* blocos contiguos para a tela e a GPU; longe do diario e do kernel carregado pela RAM */
++		linux,cma {
++			compatible = "shared-dma-pool";
++			reusable;
++			size = <0x2000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x70000000 0x8000000>;
++			linux,cma-default;
++		};
++
++		/* diario do kernel: sobrevive a um reinicio e pode ser lido pelo kernel de fabrica */
++		ramoops@7f100000 {
++			compatible = "ramoops";
++			reg = <0x7f100000 0x100000>;
++			console-size = <0x80000>;
++			record-size = <0x20000>;
++		};
++	};
++
++	/* PWM3, 100 kHz, invertido: quanto MAIOR o tempo em alto, mais escuro.
++	 * O PWM do RK3188 não tem polaridade no driver, por isso a lista decrescente. */
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm3 0 10000>;
++		brightness-levels = <0 60 98 125 154 180 200 215 229 240 255>;  // crescente: visto no console em 26/12/2026, mais PWM = mais luz
++		default-brightness-level = <6>;
++		enable-gpios = <&gpio0 RK_PA2 GPIO_ACTIVE_HIGH>;
++	};
++
++	/* sem mclk-fs de propósito: o relógio é o do painel e não pode mudar */
++	som {
++		compatible = "simple-audio-card";
++		simple-audio-card,name = "M27";
++		simple-audio-card,format = "i2s";
++
++		simple-audio-card,cpu { sound-dai = <&i2s0>; };
++		simple-audio-card,codec { sound-dai = <&codec>; };
++	};
++
++	battery {
++		compatible = "sjgam,m27-battery";
++		io-channels = <&saradc 0>;
++		rockchip,grf = <&grf>;
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-names = "default";
++		pinctrl-0 = <&botoes>;
++
++		/* direcional */
++		up { label = "up"; linux,code = <BTN_DPAD_UP>; gpios = <&gpio1 RK_PD4 GPIO_ACTIVE_LOW>; };
++		down { label = "down"; linux,code = <BTN_DPAD_DOWN>; gpios = <&gpio1 RK_PD5 GPIO_ACTIVE_LOW>; };
++		left { label = "left"; linux,code = <BTN_DPAD_LEFT>; gpios = <&gpio1 RK_PB3 GPIO_ACTIVE_LOW>; };
++		right { label = "right"; linux,code = <BTN_DPAD_RIGHT>; gpios = <&gpio1 RK_PA5 GPIO_ACTIVE_LOW>; };
++
++		/* alavanca esquerda: 4 chaves, não é analógica */
++		ls-up { label = "abs_up"; linux,code = <BTN_TRIGGER_HAPPY1>; gpios = <&gpio0 RK_PB2 GPIO_ACTIVE_LOW>; };
++		ls-down { label = "abs_down"; linux,code = <BTN_TRIGGER_HAPPY2>; gpios = <&gpio1 RK_PB2 GPIO_ACTIVE_LOW>; };
++		ls-left { label = "abs_left"; linux,code = <BTN_TRIGGER_HAPPY3>; gpios = <&gpio0 RK_PB4 GPIO_ACTIVE_LOW>; };
++		ls-right { label = "abs_right"; linux,code = <BTN_TRIGGER_HAPPY4>; gpios = <&gpio0 RK_PB7 GPIO_ACTIVE_LOW>; };
++
++		/* A, B, X, Y e a alavanca direita usam os mesmos quatro fios (conferido no aparelho) */
++		a { label = "a"; linux,code = <BTN_SOUTH>; gpios = <&gpio0 RK_PA7 GPIO_ACTIVE_LOW>; };
++		b { label = "b"; linux,code = <BTN_EAST>; gpios = <&gpio0 RK_PA3 GPIO_ACTIVE_LOW>; };
++		x { label = "x"; linux,code = <BTN_WEST>; gpios = <&gpio0 RK_PB3 GPIO_ACTIVE_LOW>; };
++		y { label = "y"; linux,code = <BTN_NORTH>; gpios = <&gpio0 RK_PA4 GPIO_ACTIVE_LOW>; };
++
++		/* conferido na mão do usuário em 26/12/2026: L1/L2 e R1/R2 são o contrário da tabela da fábrica */
++		l1 { label = "l1"; linux,code = <BTN_TL>; gpios = <&gpio1 RK_PB5 GPIO_ACTIVE_LOW>; };
++		r1 { label = "r1"; linux,code = <BTN_TR>; gpios = <&gpio1 RK_PA4 GPIO_ACTIVE_LOW>; };
++		l2 { label = "l2"; linux,code = <BTN_TL2>; gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_LOW>; };
++		r2 { label = "r2"; linux,code = <BTN_TR2>; gpios = <&gpio0 RK_PA1 GPIO_ACTIVE_LOW>; };
++		select { label = "select"; linux,code = <BTN_SELECT>; gpios = <&gpio1 RK_PA6 GPIO_ACTIVE_LOW>; };
++		start { label = "start"; linux,code = <BTN_START>; gpios = <&gpio0 RK_PA5 GPIO_ACTIVE_LOW>; };
++		volume-down { label = "vol-"; linux,code = <KEY_VOLUMEDOWN>; gpios = <&gpio1 RK_PA7 GPIO_ACTIVE_LOW>; };
++		volume-up { label = "vol+"; linux,code = <KEY_VOLUMEUP>; gpios = <&gpio1 RK_PB7 GPIO_ACTIVE_LOW>; };
++	};
++
++	leds {
++		compatible = "gpio-leds";
++
++		led-0 {
++			label = "alavancas";
++			gpios = <&gpio0 RK_PB1 GPIO_ACTIVE_HIGH>;
++			/* o seletor acende; o Linux minimo faz piscar (/init) */
++			default-state = "off";
++		};
++	};
++
++	/* O kernel de fábrica liga este pino e o chama de "usb_power" (nome visto no projeto do wisittheunknow-sys). */
++	vcc_usb_host: regulator-usb-host {
++		compatible = "regulator-fixed";
++		regulator-name = "usb-host";
++		gpio = <&gpio0 RK_PC2 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		regulator-always-on;
++	};
++
++	vcc_sd0: regulator-sdmmc {
++		compatible = "regulator-fixed";
++		regulator-name = "sdmmc-supply";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio3 RK_PA1 GPIO_ACTIVE_LOW>;
++		startup-delay-us = <100000>;
++	};
++};
++
++/* Sem PMIC: tensão fixa. O sistema de fábrica fica em 1008 MHz; não passar disso sem medir vdd_cpu. */
++&cpu0_opp_table {
++	/delete-node/ opp-1200000000;
++	/delete-node/ opp-1416000000;
++	/delete-node/ opp-1608000000;
++};
++
++&gpu {
++	/* CPLL/3 = 256 MHz; o mali.ko de fábrica usa de 50 a 400 MHz na mesma tensão fixa */
++	assigned-clock-rates = <256000000>;
++	status = "okay";
++};
++
++&i2c4 {
++	status = "okay";
++	clock-frequency = <400000>;
++
++	rk616: bridge@50 {
++		compatible = "rockchip,rk616";
++		reg = <0x50>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&rk616_mclk>, <&rk616_reset>;
++		clocks = <&cru SCLK_I2S0>;
++		clock-names = "mclk";
++		assigned-clocks = <&cru SCLK_I2S0>;
++		/* 44100 x 256 exatos (ver i2s0_pre em clk-rk3188.c): a TV recebe esta taxa e o som chia se ela não bate */
++		assigned-clock-rates = <11289600>;
++		reset-gpios = <&gpio3 RK_PB2 GPIO_ACTIVE_LOW>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		panel@0 {
++			compatible = "sjgam,m27-panel";
++			reg = <0>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&painel_pinos>;
++			power-gpios = <&gpio0 RK_PB0 GPIO_ACTIVE_HIGH>;
++			enable-gpios = <&gpio0 RK_PC3 GPIO_ACTIVE_HIGH>;
++			reset-gpios = <&gpio0 RK_PA6 GPIO_ACTIVE_LOW>;
++			backlight = <&backlight>;
++
++			port {
++				painel_in: endpoint { remote-endpoint = <&rk616_out>; };
++			};
++		};
++
++		codec: codec {
++			compatible = "rockchip,rk616-codec";
++			#sound-dai-cells = <0>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&som_pinos>;
++			amp-gpios = <&gpio2 RK_PD7 GPIO_ACTIVE_HIGH>;
++			hp-det-gpios = <&gpio0 RK_PD5 GPIO_ACTIVE_LOW>;	/* nível alto = sem fone, como na fábrica */
++		};
++
++		hdmi {
++			compatible = "rockchip,rk616-hdmi";
++
++			port {
++				hdmi_in: endpoint { remote-endpoint = <&vop0_rgb>; };
++			};
++		};
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++				rk616_in: endpoint { remote-endpoint = <&vop1_rgb>; };
++			};
++
++			port@1 {
++				reg = <1>;
++				rk616_out: endpoint { remote-endpoint = <&painel_in>; };
++			};
++		};
++	};
++};
++
++&i2s0 {
++	status = "okay";
++	pinctrl-0 = <&som_i2s>;
++};
++
++&mmc0 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&sd0_clk>, <&sd0_cmd>, <&sd0_bus4>;
++	vmmc-supply = <&vcc_sd0>;
++	bus-width = <4>;
++	cap-mmc-highspeed;
++	cap-sd-highspeed;
++	disable-wp;
++	/* É o disco do sistema; dispensa o pino de detecção. */
++	non-removable;
++};
++
++&pinctrl {
++	tela {
++		rk616_mclk: rk616-mclk { rockchip,pins = <1 RK_PC0 1 &pcfg_pull_none>; };
++		rk616_reset: rk616-reset { rockchip,pins = <3 RK_PB2 RK_FUNC_GPIO &pcfg_pull_none>; };
++		painel_pinos: painel-pinos {
++			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>,
++					<0 RK_PC3 RK_FUNC_GPIO &pcfg_pull_none>,
++					<0 RK_PA6 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	som {
++		som_pinos: som-pinos {
++			rockchip,pins = <2 RK_PD7 RK_FUNC_GPIO &pcfg_pull_none>,
++					<0 RK_PD5 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++		/* sem o pino do mclk, que é do painel */
++		som_i2s: som-i2s {
++			rockchip,pins = <1 RK_PC1 1 &pcfg_pull_none>, <1 RK_PC2 1 &pcfg_pull_none>,
++					<1 RK_PC3 1 &pcfg_pull_none>, <1 RK_PC4 1 &pcfg_pull_none>,
++					<1 RK_PC5 1 &pcfg_pull_none>;
++		};
++	};
++
++	botoes {
++		botoes: botoes {
++			rockchip,pins =
++				<0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_up>, <0 RK_PA1 RK_FUNC_GPIO &pcfg_pull_up>,
++				<0 RK_PA3 RK_FUNC_GPIO &pcfg_pull_up>, <0 RK_PA4 RK_FUNC_GPIO &pcfg_pull_up>,
++				<0 RK_PA5 RK_FUNC_GPIO &pcfg_pull_up>, <0 RK_PA7 RK_FUNC_GPIO &pcfg_pull_up>,
++				<0 RK_PB2 RK_FUNC_GPIO &pcfg_pull_up>, <0 RK_PB3 RK_FUNC_GPIO &pcfg_pull_up>,
++				<0 RK_PB4 RK_FUNC_GPIO &pcfg_pull_up>, <0 RK_PB7 RK_FUNC_GPIO &pcfg_pull_up>,
++				<1 RK_PA4 RK_FUNC_GPIO &pcfg_pull_up>, <1 RK_PA5 RK_FUNC_GPIO &pcfg_pull_up>,
++				<1 RK_PA6 RK_FUNC_GPIO &pcfg_pull_up>, <1 RK_PA7 RK_FUNC_GPIO &pcfg_pull_up>,
++				<1 RK_PB2 RK_FUNC_GPIO &pcfg_pull_up>, <1 RK_PB3 RK_FUNC_GPIO &pcfg_pull_up>,
++				<1 RK_PB5 RK_FUNC_GPIO &pcfg_pull_up>, <1 RK_PB7 RK_FUNC_GPIO &pcfg_pull_up>,
++				<1 RK_PD4 RK_FUNC_GPIO &pcfg_pull_up>, <1 RK_PD5 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++};
++
++&pwm3 {
++	status = "okay";
++};
++
++&saradc {
++	vref-supply = <&vcc18_adc>;
++	status = "okay";
++};
++
++&uart2 {
++	status = "okay";
++};
++
++&usbphy {
++	status = "okay";
++};
++
++&usb_host {
++	status = "okay";
++};
++
++&usb_otg {
++	status = "okay";
++	dr_mode = "peripheral";
++	sjgam,papel-trocavel;	/* vira "host" pelo parâmetro dwc2.m27_host (ver platform.c) */
++};
++
++&wdt {
++	status = "okay";
++};
++
++/* a tela do console antes da TV: os programas pegam o primeiro conector ligado */
++&display_subsystem {
++	ports = <&vop1_out>, <&vop0_out>;
++};
++
++/* TV pela HDMI do RK616; os pinos do LCDC0 não têm outra função. GPLL / 12 = 74,25 MHz */
++&vop0 {
++	status = "okay";
++};
++
++&vop0_out {
++	vop0_rgb: endpoint@0 {
++		reg = <0>;
++		remote-endpoint = <&hdmi_in>;
++	};
++};
++
++&vop1 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&lcdc1_dclk>, <&lcdc1_den>, <&lcdc1_hsync>, <&lcdc1_vsync>, <&lcdc1_rgb24>;
++	/* 768 MHz / 10 = 76,8 MHz, o relógio de pixel de fábrica */
++	assigned-clocks = <&cru PLL_CPLL>;
++	assigned-clock-rates = <768000000>;
++};
++
++&vop1_out {
++	vop1_rgb: endpoint@0 {
++		reg = <0>;
++		remote-endpoint = <&rk616_in>;
++	};
++};
++
++/* fica em alto no sistema de fábrica; função desconhecida */
++&gpio0 {
++	pino-c0-hog {
++		gpio-hog;
++		gpios = <RK_PC0 GPIO_ACTIVE_HIGH>;
++		output-high;
++	};
++
++	/* "HDMI" no kernel de fábrica; sem ela e a de baixo, o som fica mudo ao ligar na chave */
++	hdmi-hog {
++		gpio-hog;
++		gpios = <RK_PD6 GPIO_ACTIVE_HIGH>;
++		output-high;
++	};
++};
++
++&gpio1 {
++	/* "headset_mos_ctrl" no kernel de fábrica */
++	fone-mos-hog {
++		gpio-hog;
++		gpios = <RK_PB4 GPIO_ACTIVE_HIGH>;
++		output-high;
++	};
++};
++
++/* a fábrica põe em baixo ao iniciar a USB */
++&gpio3 {
++	usb-d5-hog {
++		gpio-hog;
++		gpios = <RK_PD5 GPIO_ACTIVE_HIGH>;
++		output-low;
++	};
++};
+--- a/arch/arm/boot/dts/rockchip/rk3188.dtsi	2026-12-20 20:38:16.000000000 +0000
++++ b/arch/arm/boot/dts/rockchip/rk3188.dtsi	2026-12-26 20:15:01.627083998 +0000
+@@ -93,7 +93,7 @@
+ 		};
+ 	};
+ 
+-	display-subsystem {
++	display_subsystem: display-subsystem {
+ 		compatible = "rockchip,display-subsystem";
+ 		ports = <&vop0_out>, <&vop1_out>;
+ 	};
+--- a/arch/arm/include/debug/8250.S	2026-12-20 20:38:16.000000000 +0000
++++ b/arch/arm/include/debug/8250.S	2026-12-26 20:15:01.627244633 +0000
+@@ -1,55 +1,34 @@
+ /* SPDX-License-Identifier: GPL-2.0-only */
+ /*
+- * arch/arm/include/debug/8250.S
+- *
+- *  Copyright (C) 1994-2013 Russell King
++ * M27: diario em RAM no lugar da UART (a placa nao tem serial acessivel).
++ * CONFIG_DEBUG_UART_PHYS aponta para RAM reservada: +0 letra, +4 posicao, +16 texto (circular, 64 KB).
++ * A RAM sobrevive a um reinicio, e o kernel de fabrica le o texto com m27mem.
+  */
+-#include <linux/serial_reg.h>
+-
+ 		.macro	addruart, rp, rv, tmp
+ 		ldr	\rp, =CONFIG_DEBUG_UART_PHYS
+ 		ldr	\rv, =CONFIG_DEBUG_UART_VIRT
+ 		.endm
+ 
+-#ifdef CONFIG_DEBUG_UART_8250_WORD
+-		.macro	store, rd, rx:vararg
+-	 ARM_BE8(rev \rd, \rd)
+-		str	\rd, \rx
+-	 ARM_BE8(rev \rd, \rd)
+-		.endm
+-
+-		.macro	load, rd, rx:vararg
+-		ldr	\rd, \rx
+-	ARM_BE8(rev \rd, \rd)
+-		.endm
+-#else
+-		.macro	store, rd, rx:vararg
+-		strb	\rd, \rx
+-		.endm
+-
+-		.macro	load, rd, rx:vararg
+-		ldrb	\rd, \rx
+-		.endm
+-#endif
+-
+-#define UART_SHIFT CONFIG_DEBUG_UART_8250_SHIFT
+-
++		/* so ha dois registradores: a letra passa pela memoria e a base, alinhada em 64 KB, e refeita */
+ 		.macro	senduart,rd,rx
+-		store	\rd, [\rx, #UART_TX << UART_SHIFT]
++		str	\rd, [\rx]
++		ldr	\rd, [\rx, #4]
++		add	\rd, \rd, #1
++		bic	\rd, \rd, #0x10000		@ volta ao inicio depois de 64 KB
++		str	\rd, [\rx, #4]
++		add	\rx, \rx, \rd
++		sub	\rd, \rx, \rd		@ base de novo
++		ldr	\rd, [\rd]
++		strb	\rd, [\rx, #16]
++		bic	\rx, \rx, #0xff
++		bic	\rx, \rx, #0xff00
+ 		.endm
+ 
+ 		.macro	busyuart,rd,rx
+-1002:		load	\rd, [\rx, #UART_LSR << UART_SHIFT]
+-		and	\rd, \rd, #UART_LSR_TEMT | UART_LSR_THRE
+-		teq	\rd, #UART_LSR_TEMT | UART_LSR_THRE
+-		bne	1002b
+ 		.endm
+ 
+ 		.macro	waituarttxrdy,rd,rx
+ 		.endm
+ 
+ 		.macro	waituartcts,rd,rx
+-1001:		load	\rd, [\rx, #UART_MSR << UART_SHIFT]
+-		tst	\rd, #UART_MSR_CTS
+-		beq	1001b
+ 		.endm
+--- a/arch/arm/mach-rockchip/rockchip.c	2026-12-20 20:38:16.000000000 +0000
++++ b/arch/arm/mach-rockchip/rockchip.c	2026-12-26 20:15:01.627710389 +0000
+@@ -46,8 +46,30 @@
+ 	timer_probe();
+ }
+ 
++/*
++ * O RK3188 parte com o processador em prioridade 0xf na memória, acima da tela (0xe): qualquer
++ * redesenho deixa o VOP sem dados e solta linhas no painel. Como o kernel da Rockchip, põe o
++ * processador e os periféricos em 0.
++ */
++static void __init rk3188_qos_init(void)
++{
++	static const u16 prio[] __initconst = { 0x2008, 0x2088, 0x2108, 0x4008 }; /* CPU0, 1R, 1W, PERI */
++	void __iomem *bus;
++	int i;
++
++	if (!of_machine_is_compatible("rockchip,rk3188"))
++		return;
++	bus = ioremap(0x10128000, SZ_32K);
++	if (!bus)
++		return;
++	for (i = 0; i < ARRAY_SIZE(prio); i++)
++		writel(0, bus + prio[i]);
++	iounmap(bus);
++}
++
+ static void __init rockchip_dt_init(void)
+ {
++	rk3188_qos_init();
+ 	rockchip_suspend_init();
+ }
+ 
+--- a/arch/arm/mm/mmu.c	2026-12-20 20:38:16.000000000 +0000
++++ b/arch/arm/mm/mmu.c	2026-12-26 20:15:01.627943655 +0000
+@@ -1063,7 +1063,7 @@
+ 		return;
+ 	map.pfn = __phys_to_pfn(map.pfn);
+ 	map.virtual &= PAGE_MASK;
+-	map.length = PAGE_SIZE;
++	map.length = SZ_128K;	/* M27: diario em RAM de 64 KB + cabecalho */
+ 	map.type = MT_DEVICE;
+ 	iotable_init(&map, 1);
+ }
+--- a/drivers/clk/rockchip/clk-rk3188.c	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/clk/rockchip/clk-rk3188.c	2026-12-26 20:15:01.628204955 +0000
+@@ -705,7 +705,7 @@
+ 	COMPOSITE(0, "aclk_gpu_src", mux_pll_src_cpll_gpll_p, 0,
+ 			RK2928_CLKSEL_CON(34), 7, 1, MFLAGS, 0, 5, DFLAGS,
+ 			RK2928_CLKGATE_CON(3), 15, GFLAGS),
+-	GATE(ACLK_GPU, "aclk_gpu", "aclk_gpu_src", 0,
++	GATE(ACLK_GPU, "aclk_gpu", "aclk_gpu_src", CLK_SET_RATE_PARENT,
+ 			RK2928_CLKGATE_CON(9), 7, GFLAGS),
+ 
+ 	GATE(SCLK_TIMER2, "timer2", "xin24m", 0, RK2928_CLKGATE_CON(3), 4, GFLAGS),
+@@ -857,6 +857,33 @@
+ 			__func__);
+ 	}
+ 
++	/*
++	 * M27: estes saem do CPLL sem divisor. Passam para GPLL / 3 antes que a tela suba o
++	 * CPLL para 768 MHz; 297 MHz é o que o sistema de fábrica usa no vídeo.
++	 */
++	static const char *const m27_aclk[] __initconst = {
++		"aclk_lcdc0_pre", "aclk_lcdc1_pre", "aclk_gpu_src", "aclk_vepu", "aclk_vdpu",
++	};
++	for (int i = 0; i < ARRAY_SIZE(m27_aclk); i++) {
++		clk1 = __clk_lookup(m27_aclk[i]);
++		ret = clk_set_rate(clk1, 100000000);	/* divisor alto antes de trocar a origem */
++		if (!ret)
++			ret = clk_set_parent(clk1, clk2);
++		if (!ret)
++			ret = clk_set_rate(clk1, 297000000);
++		if (ret || clk_get_rate(clk1) > 300000000)
++			pr_warn("%s: %s em %lu Hz (%d)\n", __func__, m27_aclk[i], clk_get_rate(clk1), ret);
++	}
++
++	/*
++	 * M27: 297 MHz na entrada do divisor fracionário do I2S0, como na fábrica. Dá 11,2896 MHz exatos
++	 * (44100 Hz); com 891 MHz ele entrega um relógio errado.
++	 */
++	clk1 = __clk_lookup("i2s0_pre");
++	ret = clk_set_rate(clk1, 297000000);
++	if (ret || clk_get_rate(clk1) != 297000000)
++		pr_warn("%s: i2s0_pre em %lu Hz (%d)\n", __func__, clk_get_rate(clk1), ret);
++
+ 	rockchip_clk_protect_critical(rk3188_critical_clocks,
+ 				      ARRAY_SIZE(rk3188_critical_clocks));
+ 	rockchip_clk_of_add_provider(np, ctx);
+--- a/drivers/gpu/drm/bridge/Kconfig	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/gpu/drm/bridge/Kconfig	2026-12-26 20:15:01.628392928 +0000
+@@ -372,6 +372,25 @@
+ 	  Choose this to enable support for the internal HDMI bridge found
+ 	  on the T-Head TH1520 SoC.
+ 
++config DRM_RK616
++	tristate "Rockchip RK616 RGB to MIPI DSI bridge"
++	depends on OF && I2C
++	select DRM_MIPI_DSI
++	select DRM_KMS_HELPER
++	select DRM_PANEL_BRIDGE
++	select REGMAP_I2C
++	help
++	  Rockchip RK616, used on the SJGAM M27.
++
++config DRM_RK616_HDMI
++	tristate "Rockchip RK616 HDMI transmitter"
++	depends on DRM_RK616
++	select DRM_DISPLAY_HELPER
++	select DRM_DISPLAY_HDMI_HELPER
++	select DRM_DISPLAY_HDMI_STATE_HELPER
++	help
++	  HDMI output of the Rockchip RK616, used on the SJGAM M27.
++
+ config DRM_TOSHIBA_TC358762
+ 	tristate "TC358762 DSI/DPI bridge"
+ 	depends on OF
+--- a/drivers/gpu/drm/bridge/Makefile	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/gpu/drm/bridge/Makefile	2026-12-26 20:15:01.628504077 +0000
+@@ -53,3 +53,5 @@
+ obj-y += cadence/
+ obj-y += imx/
+ obj-y += synopsys/
++obj-$(CONFIG_DRM_RK616) += rk616.o
++obj-$(CONFIG_DRM_RK616_HDMI) += rk616-hdmi.o
+--- a/drivers/gpu/drm/bridge/rk616-hdmi.c	1970-01-01 00:00:00.000000000 +0000
++++ b/drivers/gpu/drm/bridge/rk616-hdmi.c	2026-12-26 20:15:01.628621476 +0000
+@@ -0,0 +1,564 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Transmissor HDMI do Rockchip RK616, controlado por I2C.
++ *
++ * No SJGAM M27 a imagem vem do LCDC0 do RK3188, entra no RK616 pela porta LCD1, passa pela interface de
++ * vídeo VIF1 (que refaz o sinal com o PLL1 do próprio RK616) e sai pela HDMI. A tela do console usa outro
++ * caminho (rk616.c) e não é tocada aqui. O som é o mesmo I2S que vai para o codec.
++ *
++ * O bloco é da Innosilicon, o mesmo do RK3036 (inno-hdmi.c). A sequência e os números de PLL e de VIF são os
++ * dos drivers GPL da Rockchip para o RK616 (rk616_hdmi_hw.c e rk616-vif.c, kernel 3.0).
++ *
++ * Com a TV desligada o bloco volta ao mesmo estado de repouso que rk616.c escreve ao ligar: meio ligado, ele
++ * cala a saída analógica do codec.
++ */
++#include <linux/bits.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/devm-helpers.h>
++#include <linux/hdmi.h>
++#include <linux/media-bus-format.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++
++#include <drm/display/drm_hdmi_helper.h>
++#include <drm/display/drm_hdmi_state_helper.h>
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_bridge.h>
++#include <drm/drm_edid.h>
++
++/* CRU: os 16 bits de cima escolhem quais dos 16 de baixo mudam */
++#define VIF1(r)			(0x0018 + (r) * 4)
++#define CRU_CLKSEL0		0x0058
++#define  PLL1_SEL_MASK		(3 << 8)
++#define  PLL1_SEL_LCD1		(1 << 8)
++#define  PLL1_SEL_MCLK		(2 << 8)
++#define CRU_CLKSEL2		0x0064
++#define  HDMI_IN_MASK		(3 << 12)	/* 0 = VIF1 */
++#define  VIF1_DIV_MASK		(7 << 9)
++#define  VIF1_GATE		BIT(8)
++#define  VIF1_BYPASS		BIT(7)
++#define  VIF1_FROM_PLL1		BIT(6)
++#define CRU_PLL1_CON0		0x0074
++#define  PLL_BYPASS		BIT(15)
++#define CRU_PLL1_CON1		0x0078
++#define  PLL_LOCK		BIT(15)
++#define  PLL_PWR_DN		BIT(10)
++#define  PLL_INTEGER		BIT(9)
++#define CRU_PLL1_CON2		0x007c
++#define CRU_IO_CON0		0x0088
++#define  VIF1_SYNC_EN		BIT(15)
++#define CRU_CFGMISC		0x009c		/* este não usa os bits de cima como máscara */
++#define  HDMI_SYNC_HIGH		(3 << 14)
++#define  HDMI_CLK_MASK		(3 << 12)	/* 0 = VIF1 */
++#define HIWORD(mask, val)	((u32)(mask) << 16 | (val))
++
++#define HDMI(r)			(0x0400 + (r) * 4)
++#define SYS_CTRL		HDMI(0x00)
++#define  SYS_PWR_OFF		BIT(1)
++#define  SYS_REPOUSO		0x77		/* fora de reset, relógio do sistema, parado */
++#define VIDEO_CTRL1		HDMI(0x01)
++#define  DE_EXTERNAL		BIT(0)
++#define VIDEO_CTRL2		HDMI(0x02)
++#define  INPUT_8BITS		(2 << 4)
++#define VIDEO_CTRL		HDMI(0x03)
++#define  AUTO_CSC		BIT(7)
++#define  C0_C2_SWAP_OFF		BIT(0)
++#define VIDEO_CTRL3		HDMI(0x04)
++#define  SOF_DISABLE		BIT(3)
++#define  CSC_ENABLE		BIT(0)
++#define AV_MUTE			HDMI(0x05)
++#define  AUDIO_MUTE		BIT(1)
++#define  VIDEO_BLACK		BIT(0)
++#define VIDEO_TIMING_CTL	HDMI(0x08)
++#define CSC_COEF(n)		HDMI(0x18 + (n))
++#define AUDIO_CTRL1		HDMI(0x35)
++#define AUDIO_SAMPLE_RATE	HDMI(0x37)
++#define  AUDIO_44K1		0
++#define AUDIO_I2S_MODE		HDMI(0x38)
++#define  I2S_2CH_STANDARD	(1 << 2)
++#define AUDIO_I2S_MAP		HDMI(0x39)
++#define AUDIO_I2S_SWAP		HDMI(0x3a)
++#define AUDIO_N_H		HDMI(0x3f)
++#define AUDIO_N_M		HDMI(0x40)
++#define AUDIO_N_L		HDMI(0x41)
++#define  N_44K1			6272
++#define DDC_FREQ_L		HDMI(0x4b)
++#define DDC_FREQ_H		HDMI(0x4c)
++#define EDID_SEGMENT		HDMI(0x4d)
++#define EDID_WORD_ADDR		HDMI(0x4e)
++#define EDID_FIFO_OFFSET	HDMI(0x4f)
++#define EDID_FIFO		HDMI(0x50)
++#define HDCP_CTRL		HDMI(0x52)
++#define  MODE_HDMI		BIT(1)		/* zerado = DVI */
++#define PACKET_INDEX		HDMI(0x9f)
++#define  PACKET_AVI		0x06
++#define  PACKET_AUDIO		0x08
++#define PACKET_DATA(n)		HDMI(0xa0 + (n))
++#define INT_MASK1		HDMI(0xc0)
++#define INT_STATUS1		HDMI(0xc1)
++#define  INT_HOTPLUG		BIT(7)
++#define  INT_EDID_READY		BIT(2)
++#define HDMI_STATUS		HDMI(0xc8)
++#define  HOTPLUG		BIT(7)
++#define PHY_SYNC		HDMI(0xce)
++#define PHY_SYS_CTL		HDMI(0xe0)
++#define PHY_CHG_PWR		HDMI(0xe1)
++#define PHY_DRIVER		HDMI(0xe2)
++#define PHY_PRE_EMPHASIS	HDMI(0xe3)
++#define PHY_FBDIV_L		HDMI(0xe7)
++#define PHY_PREDIV		HDMI(0xed)
++
++#define DDC_HZ			100000
++#define HPD_PERIODO		msecs_to_jiffies(100)
++/* leituras iguais seguidas para acreditar: a TV pode piscar o sinal ao trocar de entrada */
++#define HPD_LIGADO		3
++#define HPD_DESLIGADO		8
++
++/*
++ * 1920x1080 exige 500 MB/s da memória só para a tela e o dobro de desenho da GPU. Fica desligado, também para
++ * que 1280x720 seja o primeiro modo da lista.
++ */
++static bool full_hd;
++module_param(full_hd, bool, 0644);
++MODULE_PARM_DESC(full_hd, "aceita 1920x1080 (padrao: nao)");
++
++/* para provar a troca de tela sem TV; os modos vêm de edid_override */
++static int cabo = -1;
++module_param(cabo, int, 0644);
++MODULE_PARM_DESC(cabo, "finge o cabo: 1 = ligado, 0 = desligado, -1 = o de verdade (padrao)");
++
++struct rk616_hdmi {
++	struct drm_bridge bridge;
++	struct device *dev;
++	struct regmap *map;
++	struct clk *mclk;
++	struct delayed_work hpd;
++	struct mutex ddc;
++	enum drm_connector_status status;
++	enum drm_connector_status visto;	/* última leitura e quantas vezes seguidas ela veio */
++	unsigned int vezes;
++	bool hpd_on;
++};
++
++/* Só os tempos que a Rockchip usa: o PLL copia o relógio de entrada (1:1) e o VIF atrasa o quadro. */
++struct rk616_hdmi_clock {
++	int khz;
++	u16 con0, con1;		/* pós-divisor 1 e multiplicador; pós-divisor 2 e divisor de entrada */
++	u32 vif_start;		/* linha e coluna em que a saída começa */
++};
++
++static const struct rk616_hdmi_clock rk616_hdmi_clocks[] = {
++	{ 27000, 0x3015, 0x01c1, 0x00010001 },
++	{ 74250, 0x2014, 0x0142, 0x000100c1 },
++	{ 148500, 0x5276, 0x02bf, 0x000100c1 },
++};
++
++/* RGB 0 a 255 para 16 a 235, da tabela de inno-hdmi.c */
++static const u8 rk616_hdmi_csc_limited[24] = {
++	0x00, 0x00, 0x03, 0x6f, 0x00, 0x00, 0x00, 0x10,
++	0x03, 0x6f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
++	0x00, 0x00, 0x00, 0x00, 0x03, 0x6f, 0x00, 0x10,
++};
++
++static const struct reg_sequence rk616_hdmi_repouso[] = {
++	{ AV_MUTE, AUDIO_MUTE | VIDEO_BLACK },
++	{ SYS_CTRL, SYS_REPOUSO },
++	{ PHY_DRIVER, 0 },
++	{ PHY_PRE_EMPHASIS, 0 },
++	{ PHY_CHG_PWR, 0 },
++	{ PHY_SYS_CTL, 0x2f },
++};
++
++static const struct reg_sequence rk616_hdmi_phy_on[] = {
++	{ SYS_CTRL, SYS_REPOUSO },
++	{ PHY_DRIVER, 0x99 },
++	{ PHY_PRE_EMPHASIS, 0x0f },
++	{ PHY_SYS_CTL, 0x2d },		/* liga por partes: PLL, referência, corrente */
++	{ PHY_SYS_CTL, 0x2c },
++	{ PHY_SYS_CTL, 0x28 },
++	{ PHY_SYS_CTL, 0x20 },
++	{ PHY_CHG_PWR, 0x0f },
++	{ PHY_SYNC, 0 },
++	{ PHY_SYNC, 1 },
++	{ AV_MUTE, AUDIO_MUTE | VIDEO_BLACK },
++	{ SYS_CTRL, SYS_REPOUSO & ~SYS_PWR_OFF },
++};
++
++static const struct reg_sequence rk616_hdmi_start[] = {
++	{ AV_MUTE, 0 },
++	{ SYS_CTRL, SYS_REPOUSO & ~SYS_PWR_OFF },
++	{ SYS_CTRL, SYS_REPOUSO },
++	{ SYS_CTRL, SYS_REPOUSO & ~SYS_PWR_OFF },
++	{ PHY_SYNC, 0, 1000 },
++	{ PHY_SYNC, 1 },
++};
++
++static struct rk616_hdmi *bridge_to_hdmi(struct drm_bridge *b)
++{
++	return container_of(b, struct rk616_hdmi, bridge);
++}
++
++static const struct rk616_hdmi_clock *rk616_hdmi_find_clock(int khz)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(rk616_hdmi_clocks); i++)
++		if (rk616_hdmi_clocks[i].khz == khz)
++			return &rk616_hdmi_clocks[i];
++	return NULL;
++}
++
++static void rk616_hdmi_vif_off(struct rk616_hdmi *h)
++{
++	regmap_write(h->map, VIF1(0), HIWORD(BIT(0), 0));
++	msleep(21);		/* um quadro, para parar no fim dele */
++	regmap_write(h->map, CRU_CLKSEL2, HIWORD(VIF1_GATE | VIF1_BYPASS, VIF1_GATE | VIF1_BYPASS));
++}
++
++static int rk616_hdmi_vif_on(struct rk616_hdmi *h, const struct drm_display_mode *m,
++			     const struct rk616_hdmi_clock *c)
++{
++	u32 hsync = m->hsync_end - m->hsync_start, hact = m->htotal - m->hsync_start;
++	u32 vsync = m->vsync_end - m->vsync_start, vact = m->vtotal - m->vsync_start;
++	u32 v;
++	int ret;
++
++	rk616_hdmi_vif_off(h);
++	regmap_write(h->map, CRU_CLKSEL0, HIWORD(PLL1_SEL_MASK, PLL1_SEL_LCD1));
++	regmap_write(h->map, CRU_CLKSEL2, HIWORD(HDMI_IN_MASK | VIF1_DIV_MASK | VIF1_FROM_PLL1, VIF1_FROM_PLL1));
++	regmap_update_bits(h->map, CRU_CFGMISC, HDMI_CLK_MASK | HDMI_SYNC_HIGH,
++			   m->flags & DRM_MODE_FLAG_PHSYNC ? HDMI_SYNC_HIGH : 0);
++
++	regmap_write(h->map, CRU_PLL1_CON1, HIWORD(PLL_PWR_DN, PLL_PWR_DN));
++	regmap_update_bits(h->map, CRU_PLL1_CON2, GENMASK(23, 0), 0x800000);
++	regmap_write(h->map, CRU_PLL1_CON0, HIWORD(0xffff, c->con0));
++	regmap_write(h->map, CRU_PLL1_CON1, HIWORD(PLL_INTEGER | 0x01ff, PLL_INTEGER | c->con1));
++	regmap_write(h->map, CRU_PLL1_CON1, HIWORD(PLL_PWR_DN, 0));
++	ret = regmap_read_poll_timeout(h->map, CRU_PLL1_CON1, v, v & PLL_LOCK, 1000, 50000);
++	if (ret) {
++		dev_err(h->dev, "o PLL1 não travou (%08x); chega relógio do LCDC0?\n", v);
++		return ret;
++	}
++	usleep_range(5000, 6000);
++
++	regmap_write(h->map, VIF1(1), c->vif_start);
++	regmap_write(h->map, VIF1(2), hsync << 16 | m->htotal);
++	regmap_write(h->map, VIF1(3), (hact + m->hdisplay) << 16 | hact);
++	regmap_write(h->map, VIF1(4), vsync << 16 | m->vtotal);
++	regmap_write(h->map, VIF1(5), (vact + m->vdisplay) << 16 | vact);
++	regmap_write(h->map, CRU_IO_CON0, HIWORD(VIF1_SYNC_EN, VIF1_SYNC_EN));
++	regmap_write(h->map, CRU_CLKSEL2, HIWORD(VIF1_GATE | VIF1_BYPASS, 0));
++	return regmap_write(h->map, VIF1(0), HIWORD(0xf, 1));
++}
++
++static void rk616_hdmi_standby(struct rk616_hdmi *h)
++{
++	regmap_multi_reg_write(h->map, rk616_hdmi_repouso, ARRAY_SIZE(rk616_hdmi_repouso));
++	rk616_hdmi_vif_off(h);
++	regmap_write(h->map, CRU_IO_CON0, HIWORD(VIF1_SYNC_EN, 0));
++	regmap_write(h->map, CRU_PLL1_CON0, HIWORD(PLL_BYPASS, PLL_BYPASS));
++	regmap_write(h->map, CRU_CLKSEL0, HIWORD(PLL1_SEL_MASK, PLL1_SEL_MCLK));
++}
++
++static void rk616_hdmi_packet(struct rk616_hdmi *h, u8 index, const u8 *d, size_t len)
++{
++	size_t i;
++
++	regmap_write(h->map, PACKET_INDEX, index);
++	for (i = 0; i < len; i++)
++		regmap_write(h->map, PACKET_DATA(i), d[i]);
++}
++
++/* O I2S é fixo em 44,1 kHz (rk616_codec.c). O CTS é medido pelo próprio transmissor. */
++static void rk616_hdmi_audio(struct rk616_hdmi *h)
++{
++	struct hdmi_audio_infoframe f;
++	u8 d[HDMI_INFOFRAME_SIZE(AUDIO)];
++	ssize_t n;
++
++	regmap_write(h->map, AUDIO_CTRL1, 0);
++	regmap_write(h->map, AUDIO_SAMPLE_RATE, AUDIO_44K1);
++	regmap_write(h->map, AUDIO_I2S_MODE, I2S_2CH_STANDARD);
++	regmap_write(h->map, AUDIO_I2S_MAP, 0);
++	regmap_write(h->map, AUDIO_I2S_SWAP, 0);
++	regmap_write(h->map, AUDIO_N_H, N_44K1 >> 16);
++	regmap_write(h->map, AUDIO_N_M, N_44K1 >> 8 & 0xff);
++	regmap_write(h->map, AUDIO_N_L, N_44K1 & 0xff);
++
++	hdmi_audio_infoframe_init(&f);
++	f.channels = 2;
++	n = hdmi_audio_infoframe_pack(&f, d, sizeof(d));
++	if (n > 0)
++		rk616_hdmi_packet(h, PACKET_AUDIO, d, n);
++}
++
++static void rk616_hdmi_enable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
++{
++	struct rk616_hdmi *h = bridge_to_hdmi(bridge);
++	struct drm_connector *con = drm_atomic_get_new_connector_for_encoder(state, bridge->encoder);
++	struct drm_connector_state *cs = con ? drm_atomic_get_new_connector_state(state, con) : NULL;
++	struct drm_crtc_state *crtc = cs && cs->crtc ? drm_atomic_get_new_crtc_state(state, cs->crtc) : NULL;
++	const struct rk616_hdmi_clock *c;
++	const struct drm_display_mode *m;
++	bool hdmi, limited;
++	int i;
++
++	if (WARN_ON(!crtc))
++		return;
++	m = &crtc->mode;	/* o ajustado leva a polaridade que o LCDC0 usa, não a da TV */
++	c = rk616_hdmi_find_clock(m->clock);
++	if (WARN_ON(!c))
++		return;
++	hdmi = con->display_info.is_hdmi;
++	limited = cs->hdmi.is_limited_range;
++
++	/* o LCDC0 já está mandando imagem: o PLL1 trava no relógio dele */
++	if (rk616_hdmi_vif_on(h, m, c))
++		return;
++
++	regmap_multi_reg_write(h->map, rk616_hdmi_phy_on, ARRAY_SIZE(rk616_hdmi_phy_on));
++	regmap_write(h->map, VIDEO_CTRL1, DE_EXTERNAL);		/* RGB de 24 bits */
++	regmap_write(h->map, VIDEO_CTRL2, INPUT_8BITS);		/* saída RGB */
++	regmap_write(h->map, HDCP_CTRL, hdmi ? MODE_HDMI : 0);
++	regmap_update_bits(h->map, VIDEO_CTRL, AUTO_CSC | C0_C2_SWAP_OFF, C0_C2_SWAP_OFF);
++	if (limited)
++		for (i = 0; i < ARRAY_SIZE(rk616_hdmi_csc_limited); i++)
++			regmap_write(h->map, CSC_COEF(i), rk616_hdmi_csc_limited[i]);
++	regmap_write(h->map, VIDEO_CTRL3, SOF_DISABLE | (limited ? CSC_ENABLE : 0));
++	regmap_write(h->map, VIDEO_TIMING_CTL, 0);
++	regmap_write(h->map, PHY_PREDIV, 15);			/* 10 bits por pixel: 150 / 15 */
++	regmap_write(h->map, PHY_FBDIV_L, 150);
++
++	drm_atomic_helper_connector_hdmi_update_infoframes(con, state);
++	if (hdmi)
++		rk616_hdmi_audio(h);
++	regmap_multi_reg_write(h->map, rk616_hdmi_start, ARRAY_SIZE(rk616_hdmi_start));
++	dev_info(h->dev, "%s, %d kHz, %s, RGB %s\n", m->name, m->clock, hdmi ? "HDMI" : "DVI",
++		 limited ? "16-235" : "0-255");
++}
++
++static void rk616_hdmi_disable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
++{
++	rk616_hdmi_standby(bridge_to_hdmi(bridge));
++}
++
++static int rk616_hdmi_atomic_check(struct drm_bridge *bridge, struct drm_bridge_state *bs,
++				   struct drm_crtc_state *crtc, struct drm_connector_state *cs)
++{
++	struct drm_display_mode *m = &crtc->adjusted_mode;
++
++	/* entre o LCDC0 e o RK616 os sincronismos são sempre negativos; o VIF1 refaz os da TV */
++	m->flags &= ~(DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_PVSYNC);
++	m->flags |= DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC;
++	return 0;
++}
++
++static enum drm_mode_status rk616_hdmi_mode_valid(struct drm_bridge *bridge,
++						  const struct drm_display_info *info,
++						  const struct drm_display_mode *m)
++{
++	if (m->flags & (DRM_MODE_FLAG_DBLCLK | DRM_MODE_FLAG_INTERLACE))
++		return MODE_BAD;
++	if (m->clock > 74250 && !full_hd)
++		return MODE_CLOCK_HIGH;
++	/* o atraso do VIF só é conhecido para estes */
++	switch (drm_match_cea_mode(m)) {
++	case 2: case 3: case 17: case 18:	/* 720x480 e 720x576 */
++	case 4: case 19:			/* 1280x720 */
++	case 16: case 31:			/* 1920x1080 a 60 e 50 */
++		return rk616_hdmi_find_clock(m->clock) ? MODE_OK : MODE_NOCLOCK;
++	}
++	return MODE_BAD;
++}
++
++static enum drm_connector_status rk616_hdmi_status(struct rk616_hdmi *h)
++{
++	unsigned int v;
++	int c = READ_ONCE(cabo);
++
++	if (c >= 0)
++		return c ? connector_status_connected : connector_status_disconnected;
++	if (regmap_read(h->map, HDMI_STATUS, &v))
++		return connector_status_unknown;
++	return v & HOTPLUG ? connector_status_connected : connector_status_disconnected;
++}
++
++static enum drm_connector_status rk616_hdmi_detect(struct drm_bridge *bridge, struct drm_connector *con)
++{
++	struct rk616_hdmi *h = bridge_to_hdmi(bridge);
++
++	/* com a vigia ligada vale o que ela já confirmou, para um piscar do sinal não parecer cabo tirado */
++	return READ_ONCE(h->hpd_on) ? READ_ONCE(h->status) : rk616_hdmi_status(h);
++}
++
++/* A interrupção do RK616 não foi localizada na placa: o cabo é visto lendo o registrador dez vezes por segundo. */
++static void rk616_hdmi_hpd_work(struct work_struct *w)
++{
++	struct rk616_hdmi *h = container_of(w, struct rk616_hdmi, hpd.work);
++	enum drm_connector_status s = rk616_hdmi_status(h);
++
++	h->vezes = s == h->visto ? h->vezes + 1 : 1;
++	h->visto = s;
++	if (s != connector_status_unknown && s != h->status &&
++	    h->vezes >= (s == connector_status_connected ? HPD_LIGADO : HPD_DESLIGADO)) {
++		dev_info(h->dev, "cabo %s\n", s == connector_status_connected ? "ligado" : "desligado");
++		WRITE_ONCE(h->status, s);
++		drm_bridge_hpd_notify(&h->bridge, s);
++	}
++	if (READ_ONCE(h->hpd_on))
++		schedule_delayed_work(&h->hpd, HPD_PERIODO);
++}
++
++static void rk616_hdmi_hpd_enable(struct drm_bridge *bridge)
++{
++	struct rk616_hdmi *h = bridge_to_hdmi(bridge);
++
++	WRITE_ONCE(h->hpd_on, true);
++	schedule_delayed_work(&h->hpd, HPD_PERIODO);
++}
++
++static void rk616_hdmi_hpd_disable(struct drm_bridge *bridge)
++{
++	struct rk616_hdmi *h = bridge_to_hdmi(bridge);
++
++	/* sem esperar: quem chama segura a trava que drm_bridge_hpd_notify() também pede */
++	WRITE_ONCE(h->hpd_on, false);
++	cancel_delayed_work(&h->hpd);
++}
++
++static int rk616_hdmi_edid_block(void *data, u8 *buf, unsigned int block, size_t len)
++{
++	struct rk616_hdmi *h = data;
++	unsigned int v;
++	int t, ret = 0;
++	size_t i;
++
++	guard(mutex)(&h->ddc);
++	for (t = 0; t < 3; t++) {
++		regmap_write(h->map, INT_STATUS1, INT_EDID_READY);
++		regmap_write(h->map, EDID_FIFO_OFFSET, 0);
++		regmap_write(h->map, EDID_WORD_ADDR, block % 2 * EDID_LENGTH);
++		ret = regmap_write(h->map, EDID_SEGMENT, block / 2);	/* começa a leitura */
++		if (ret)
++			return ret;
++		ret = regmap_read_poll_timeout(h->map, INT_STATUS1, v, v & INT_EDID_READY, 5000, 100000);
++		if (!ret)
++			break;
++	}
++	if (ret)
++		return ret;
++	for (i = 0; i < len; i++) {
++		ret = regmap_read(h->map, EDID_FIFO, &v);
++		if (ret)
++			return ret;
++		buf[i] = v;
++	}
++	return regmap_write(h->map, INT_STATUS1, INT_EDID_READY);
++}
++
++static const struct drm_edid *rk616_hdmi_edid_read(struct drm_bridge *bridge, struct drm_connector *con)
++{
++	return drm_edid_read_custom(con, rk616_hdmi_edid_block, bridge_to_hdmi(bridge));
++}
++
++static int rk616_hdmi_clear_avi(struct drm_bridge *bridge)
++{
++	return regmap_write(bridge_to_hdmi(bridge)->map, PACKET_INDEX, PACKET_AVI);
++}
++
++static int rk616_hdmi_write_avi(struct drm_bridge *bridge, const u8 *d, size_t len)
++{
++	rk616_hdmi_packet(bridge_to_hdmi(bridge), PACKET_AVI, d, len);
++	return 0;
++}
++
++/* o bloco não tem lugar para este pacote, que só serve a modos 4K e 3D */
++static int rk616_hdmi_clear_vendor(struct drm_bridge *bridge)
++{
++	return 0;
++}
++
++static int rk616_hdmi_write_vendor(struct drm_bridge *bridge, const u8 *d, size_t len)
++{
++	return 0;
++}
++
++static const struct drm_bridge_funcs rk616_hdmi_funcs = {
++	.atomic_check = rk616_hdmi_atomic_check,
++	.atomic_enable = rk616_hdmi_enable,
++	.atomic_disable = rk616_hdmi_disable,
++	.mode_valid = rk616_hdmi_mode_valid,
++	.detect = rk616_hdmi_detect,
++	.edid_read = rk616_hdmi_edid_read,
++	.hpd_enable = rk616_hdmi_hpd_enable,
++	.hpd_disable = rk616_hdmi_hpd_disable,
++	.hdmi_clear_avi_infoframe = rk616_hdmi_clear_avi,
++	.hdmi_write_avi_infoframe = rk616_hdmi_write_avi,
++	.hdmi_clear_hdmi_infoframe = rk616_hdmi_clear_vendor,
++	.hdmi_write_hdmi_infoframe = rk616_hdmi_write_vendor,
++	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
++	.atomic_create_state = drm_atomic_helper_bridge_create_state,
++};
++
++static int rk616_hdmi_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct rk616_hdmi *h;
++	u32 div;
++	int ret;
++
++	h = devm_drm_bridge_alloc(dev, struct rk616_hdmi, bridge, &rk616_hdmi_funcs);
++	if (IS_ERR(h))
++		return PTR_ERR(h);
++	h->dev = dev;
++	mutex_init(&h->ddc);
++	ret = devm_delayed_work_autocancel(dev, &h->hpd, rk616_hdmi_hpd_work);
++	if (ret)
++		return ret;
++	platform_set_drvdata(pdev, h);
++
++	h->map = dev_get_regmap(dev->parent, NULL);
++	if (!h->map)
++		return -ENODEV;
++	/* move os registradores, a leitura do EDID e a detecção do cabo */
++	h->mclk = devm_clk_get_enabled(dev->parent, "mclk");
++	if (IS_ERR(h->mclk))
++		return dev_err_probe(dev, PTR_ERR(h->mclk), "mclk\n");
++
++	/* rk616.c já deixou o bloco em repouso */
++	div = clk_get_rate(h->mclk) / 4 / DDC_HZ;
++	regmap_write(h->map, DDC_FREQ_L, div & 0xff);
++	regmap_write(h->map, DDC_FREQ_H, div >> 8);
++	regmap_write(h->map, INT_MASK1, INT_HOTPLUG | INT_EDID_READY);
++	h->status = rk616_hdmi_status(h);
++
++	h->bridge.of_node = dev->of_node;
++	h->bridge.type = DRM_MODE_CONNECTOR_HDMIA;
++	h->bridge.ops = DRM_BRIDGE_OP_DETECT | DRM_BRIDGE_OP_EDID | DRM_BRIDGE_OP_HPD | DRM_BRIDGE_OP_HDMI;
++	h->bridge.vendor = "Rockchip";
++	h->bridge.product = "RK616";
++	h->bridge.supported_hdmi_ver = HDMI_VERSION_1_4;
++	return devm_drm_bridge_add(dev, &h->bridge);
++}
++
++static const struct of_device_id rk616_hdmi_of[] = {
++	{ .compatible = "rockchip,rk616-hdmi" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, rk616_hdmi_of);
++
++static struct platform_driver rk616_hdmi_driver = {
++	.driver = { .name = "rk616-hdmi", .of_match_table = rk616_hdmi_of },
++	.probe = rk616_hdmi_probe,
++};
++module_platform_driver(rk616_hdmi_driver);
++
++MODULE_DESCRIPTION("Rockchip RK616 HDMI transmitter");
++MODULE_LICENSE("GPL");
+--- a/drivers/gpu/drm/bridge/rk616.c	1970-01-01 00:00:00.000000000 +0000
++++ b/drivers/gpu/drm/bridge/rk616.c	2026-12-26 20:15:01.628672639 +0000
+@@ -0,0 +1,424 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Rockchip RK616: ponte RGB para MIPI DSI, controlada por I2C.
++ *
++ * Só o caminho usado no SJGAM M27: entrada RGB pela porta LCD1, saída DSI de 4 vias em modo burst.
++ * O controlador é um Synopsys DSI 1.10 com outro mapa de registradores. A sequência segue os drivers
++ * GPL da Rockchip (rk616-core.c, rk616-vif.c, rk616_mipi_dsi.c, kernel 3.0) e os valores foram
++ * conferidos com os registradores lidos no console funcionando com o sistema de fábrica.
++ */
++#include <linux/bits.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/regmap.h>
++
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_bridge.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_of.h>
++
++/* CRU: os 16 bits de cima escolhem quais dos 16 de baixo mudam */
++#define FRC_REG			0x0054
++#define CRU_CLKSEL0		0x0058
++#define CRU_CLKSEL1		0x005c
++#define CRU_CODEC_DIV		0x0060
++#define CRU_CLKSEL2		0x0064
++#define CRU_PLL0_CON0		0x0068
++#define CRU_PLL0_CON1		0x006c
++#define CRU_PLL1_CON0		0x0074
++#define CRU_LVDS_CON0		0x0084
++#define CRU_IO_CON0		0x0088
++#define CRU_IO_CON1		0x008c
++#define CRU_CFGMISC		0x009c
++#define HIWORD(mask, val)	((u32)(mask) << 16 | (val))
++
++/* DPHY */
++#define DPHY(r)			(0x0c00 + (r) * 4)
++#define DPHY_LANE(n, r)		(0x0d00 + (n) * 0x80 + (r) * 4)	/* 0 = relógio; 1 a 4 = dados */
++
++/* controlador DSI */
++#define HDMI_SYS_CTRL		0x0400
++#define HDMI_PHY_SYS_CTL	0x0780
++#define HDMI_PHY_CHG_PWR	0x0784
++#define HDMI_PHY_DRIVER		0x0788
++#define HDMI_PHY_PRE_EMPHASIS	0x078c
++#define DSI_VERSION		0x1000
++#define DSI_PWR_UP		0x1004
++#define DSI_CLKMGR		0x1008
++#define DSI_DPI_CFG		0x100c
++#define DSI_VID_MODE		0x101c
++#define  VID_MODE_EN		BIT(0)
++#define  VID_MODE_BURST		(2 << 1)
++#define  VID_MODE_LP		(BIT(3) | BIT(4) | BIT(5) | BIT(6) | BIT(8))
++#define DSI_VID_PKT		0x1020
++#define DSI_CMD_MODE		0x1024
++#define  CMD_MODE_EN		BIT(0)
++#define  CMD_MODE_LP		GENMASK(12, 1)	/* todos os envios em modo LP, sem ACK nem TE */
++#define DSI_TMR_LINE		0x1028
++#define DSI_VTIMING		0x102c
++#define DSI_PHY_TMR		0x1030
++#define DSI_GEN_HDR		0x1034
++#define DSI_GEN_PLD		0x1038
++#define DSI_GEN_STATUS		0x103c
++#define  GEN_CMD_EMPTY		BIT(0)
++#define  GEN_CMD_FULL		BIT(1)
++#define  GEN_PLD_W_EMPTY	BIT(2)
++#define DSI_TO_CNT		0x1040
++#define DSI_ERROR_MSK0		0x104c
++#define DSI_ERROR_MSK1		0x1050
++#define DSI_PHY_IF_CFG		0x1058
++#define DSI_PHY_IF_CTRL		0x105c
++#define DSI_PHY_STATUS		0x1060
++
++/* 11,2896 MHz / 5 * 248 = 560 Mbit/s por via, como no sistema de fábrica */
++#define PHY_PREDIV		5
++#define PHY_FBDIV		248
++
++struct rk616 {
++	struct drm_bridge bridge;
++	struct mipi_dsi_host host;
++	struct device *dev;
++	struct regmap *map;
++	struct clk *mclk;
++	struct gpio_desc *reset;
++	struct drm_bridge *next;
++	struct drm_display_mode mode;
++};
++
++static const struct regmap_config rk616_regmap = {
++	.reg_bits = 16,
++	.val_bits = 32,
++	.reg_format_endian = REGMAP_ENDIAN_LITTLE,
++	.val_format_endian = REGMAP_ENDIAN_LITTLE,
++	.max_register = 0x1070,
++};
++
++/*
++ * Parte do CRU que é da HDMI (PLL1 e VIF1), em repouso. Só na partida: depois quem mexe nela é
++ * rk616-hdmi.c, e ligar a tela não pode desfazer o que ele escreveu.
++ */
++static const struct reg_sequence rk616_cru_hdmi[] = {
++	{ CRU_CLKSEL0, HIWORD(0x0300, 0x0200) },	/* PLL1 = mclk */
++	{ CRU_PLL1_CON0, HIWORD(BIT(15), BIT(15)) },	/* PLL1: atalho */
++	{ CRU_CLKSEL2, HIWORD(0x3fc0, 0x01c0) },	/* HDMI vem do VIF1; VIF1 parado */
++	{ CRU_IO_CON0, HIWORD(BIT(15), 0) },
++};
++
++static const struct reg_sequence rk616_cru[] = {
++	{ CRU_CLKSEL0, HIWORD(0x00ff, 0) },
++	{ CRU_CODEC_DIV, 0 },
++	{ CRU_PLL0_CON0, HIWORD(BIT(15), BIT(15)) },	/* PLL0: atalho, desligado */
++	{ CRU_PLL0_CON1, HIWORD(BIT(10), BIT(10)) },
++	{ CRU_CLKSEL1, HIWORD(0xffff, 0x0002) },	/* relógio do DSI ligado, codec = mclk */
++	{ CRU_CLKSEL2, HIWORD(0xc03f, 0x0006) },	/* a tela passa direto; VIF0 e escala paradas */
++	{ CRU_LVDS_CON0, HIWORD(0xffff, 0x0020) },	/* LVDS desligado */
++	{ CRU_IO_CON0, HIWORD(0x4fe7, 0x0c00) },	/* LCD1 como entrada; I2S é do codec */
++	{ CRU_IO_CON1, HIWORD(0xffe7, 0xffe7) },
++	{ FRC_REG, HIWORD(BIT(4) | BIT(0), BIT(4)) },	/* inverte o relógio de pixel, sem dither */
++};
++
++static const struct reg_sequence rk616_phy_on[] = {
++	{ DPHY(0x03), PHY_PREDIV },
++	{ DPHY(0x04), PHY_FBDIV },
++	{ DPHY(0x01), 0xe4 },
++	{ DPHY(0x00), 0x7d },				/* relógio e 4 vias */
++	{ DPHY(0x01), 0xe0, 20 },
++	{ DPHY(0x20), 0x1e },
++	{ DPHY(0x20), 0x1f },
++};
++
++/*
++ * Transmissor HDMI desligado, como no kernel de fábrica. Depois do reset ele fica ligado em
++ * parte e, assim, a saída analógica do codec de áudio não toca.
++ */
++static const struct reg_sequence rk616_hdmi_off[] = {
++	{ HDMI_SYS_CTRL, 0x77 },	/* fora de reset, relógio do sistema, parado */
++	{ HDMI_PHY_DRIVER, 0 },
++	{ HDMI_PHY_PRE_EMPHASIS, 0 },
++	{ HDMI_PHY_CHG_PWR, 0 },
++	{ HDMI_PHY_SYS_CTL, 0x2f },
++};
++
++/* tempos do DPHY para 560 Mbit/s: registrador, valor nas vias de dados, valor na via de relógio */
++static const u8 rk616_phy_lane[][3] = {
++	{ 0x00, 0x47, 0x47 }, { 0x05, 0xc6, 0xc6 }, { 0x06, 0x6a, 0x6a }, { 0x07, 0x08, 0x1d },
++	{ 0x08, 0x3a, 0x3a }, { 0x09, 0x09, 0x09 }, { 0x0a, 0x0f, 0x0b }, { 0x0c, 0x0a, 0x0a },
++	{ 0x0d, 0xff, 0xff }, { 0x0e, 0x06, 0x02 }, { 0x10, 0x08, 0x08 }, { 0x11, 0x03, 0x03 },
++	{ 0x12, 0x0a, 0x0a },
++};
++
++static struct rk616 *bridge_to_rk616(struct drm_bridge *b)
++{
++	return container_of(b, struct rk616, bridge);
++}
++
++static int rk616_dsi_start(struct rk616 *rk)
++{
++	const struct drm_display_mode *m = &rk->mode;
++	u32 byteclk = div_u64((u64)clk_get_rate(rk->mclk) * PHY_FBDIV, PHY_PREDIV * 8);
++	u32 hline = div_u64((u64)m->htotal * byteclk, m->clock * 1000);
++	u32 hbp = div_u64((u64)(m->htotal - m->hsync_end) * byteclk, m->clock * 1000);
++	u32 hsa = div_u64((u64)(m->hsync_end - m->hsync_start) * byteclk, m->clock * 1000);
++	u32 v;
++	int ret, i, l;
++
++	ret = regmap_multi_reg_write(rk->map, rk616_cru, ARRAY_SIZE(rk616_cru));
++	if (!ret)
++		ret = regmap_multi_reg_write(rk->map, rk616_phy_on, ARRAY_SIZE(rk616_phy_on));
++	if (ret)
++		return ret;
++
++	regmap_write(rk->map, DSI_ERROR_MSK0, GENMASK(20, 0));
++	regmap_write(rk->map, DSI_ERROR_MSK1, GENMASK(16, 0));
++	regmap_write(rk->map, DSI_PWR_UP, 1);
++	ret = regmap_read_poll_timeout(rk->map, DSI_PHY_STATUS, v, v & BIT(0), 500, 20000);
++	if (ret) {
++		dev_err(rk->dev, "o PLL do DSI não travou (%08x)\n", v);
++		return ret;
++	}
++
++	regmap_write(rk->map, DPHY(0x06), 0x11);
++	regmap_write(rk->map, DPHY(0x07), 0x11);
++	regmap_write(rk->map, DPHY(0x09), 0xcc);
++	regmap_write(rk->map, DPHY(0x01), 0xf0);
++	for (l = 0; l <= 4; l++)
++		for (i = 0; i < ARRAY_SIZE(rk616_phy_lane); i++)
++			regmap_write(rk->map, DPHY_LANE(l, rk616_phy_lane[i][0]),
++				     rk616_phy_lane[i][l ? 1 : 2]);
++
++	regmap_write(rk->map, DSI_PHY_IF_CFG, 100 << 2 | 3);	/* 4 vias */
++	regmap_write(rk->map, DSI_DPI_CFG, 5 << 2 |		/* 24 bits */
++		     (m->flags & DRM_MODE_FLAG_PVSYNC ? 0 : BIT(6)) |
++		     (m->flags & DRM_MODE_FLAG_PHSYNC ? 0 : BIT(7)) | BIT(8) | BIT(9));
++	regmap_write(rk->map, DSI_VID_MODE, VID_MODE_BURST | VID_MODE_LP);
++	regmap_write(rk->map, DSI_VID_PKT, m->hdisplay);
++	regmap_write(rk->map, DSI_TMR_LINE, hline << 18 | hbp << 9 | hsa);
++	regmap_write(rk->map, DSI_VTIMING, m->vdisplay << 16 |
++		     (m->vsync_start - m->vdisplay) << 10 |
++		     (m->vtotal - m->vsync_end) << 4 | (m->vsync_end - m->vsync_start));
++	regmap_write(rk->map, DSI_CLKMGR, 10 << 8 | (byteclk / 20000000 + 1));
++	regmap_write(rk->map, DSI_TO_CNT, 1000 << 16 | 1000);
++	regmap_write(rk->map, DSI_PHY_TMR, 20 << 24 | 16 << 16 | 10000);
++	/* cor e vídeo liberados; os outros bits são da HDMI */
++	regmap_update_bits(rk->map, CRU_CFGMISC, HIWORD(6, 0x26), HIWORD(6, 0x26));
++	return regmap_write(rk->map, DSI_PHY_IF_CTRL, 1);	/* relógio rápido ligado */
++}
++
++static ssize_t rk616_dsi_transfer(struct mipi_dsi_host *host, const struct mipi_dsi_msg *msg)
++{
++	struct rk616 *rk = container_of(host, struct rk616, host);
++	struct mipi_dsi_packet p;
++	u32 v, w;
++	int ret, i;
++
++	if (msg->rx_len)
++		return -EOPNOTSUPP;
++	ret = mipi_dsi_create_packet(&p, msg);
++	if (ret)
++		return ret;
++
++	regmap_write(rk->map, DSI_CMD_MODE,
++		     CMD_MODE_EN | (msg->flags & MIPI_DSI_MSG_USE_LPM ? CMD_MODE_LP : 0));
++	for (i = 0; i < p.payload_length; i += 4) {
++		w = 0;
++		memcpy(&w, p.payload + i, min_t(size_t, 4, p.payload_length - i));
++		regmap_write(rk->map, DSI_GEN_PLD, le32_to_cpu((__force __le32)w));
++	}
++	ret = regmap_write(rk->map, DSI_GEN_HDR, p.header[0] | p.header[1] << 8 | p.header[2] << 16);
++	if (ret)
++		return ret;
++	ret = regmap_read_poll_timeout(rk->map, DSI_GEN_STATUS, v,
++				       (v & (GEN_CMD_EMPTY | GEN_PLD_W_EMPTY)) ==
++				       (GEN_CMD_EMPTY | GEN_PLD_W_EMPTY), 100, 20000);
++	return ret ?: p.size;
++}
++
++static int rk616_dsi_attach(struct mipi_dsi_host *host, struct mipi_dsi_device *dsi)
++{
++	struct rk616 *rk = container_of(host, struct rk616, host);
++
++	if (dsi->lanes != 4 || dsi->format != MIPI_DSI_FMT_RGB888)
++		return -EINVAL;
++	rk->next = devm_drm_of_get_bridge(rk->dev, rk->dev->of_node, 1, 0);
++	if (IS_ERR(rk->next))
++		return PTR_ERR(rk->next);
++	drm_bridge_add(&rk->bridge);
++	return 0;
++}
++
++static int rk616_dsi_detach(struct mipi_dsi_host *host, struct mipi_dsi_device *dsi)
++{
++	struct rk616 *rk = container_of(host, struct rk616, host);
++
++	drm_bridge_remove(&rk->bridge);
++	return 0;
++}
++
++static const struct mipi_dsi_host_ops rk616_dsi_ops = {
++	.attach = rk616_dsi_attach,
++	.detach = rk616_dsi_detach,
++	.transfer = rk616_dsi_transfer,
++};
++
++static int rk616_attach(struct drm_bridge *bridge, struct drm_encoder *encoder,
++			enum drm_bridge_attach_flags flags)
++{
++	return drm_bridge_attach(encoder, bridge_to_rk616(bridge)->next, bridge, flags);
++}
++
++static void rk616_mode_set(struct drm_bridge *bridge, const struct drm_display_mode *mode,
++			   const struct drm_display_mode *adj)
++{
++	drm_mode_copy(&bridge_to_rk616(bridge)->mode, adj);
++}
++
++/* antes do painel: o DSI precisa estar de pé para levar os comandos dele */
++static void rk616_pre_enable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
++{
++	struct rk616 *rk = bridge_to_rk616(bridge);
++	int ret = clk_prepare_enable(rk->mclk);
++
++	if (ret) {
++		dev_err(rk->dev, "mclk: %d\n", ret);
++		return;
++	}
++	ret = rk616_dsi_start(rk);
++	if (ret)
++		dev_err(rk->dev, "falha ao ligar o DSI: %d\n", ret);
++}
++
++/* depois do controlador de vídeo e do painel */
++static void rk616_enable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
++{
++	struct rk616 *rk = bridge_to_rk616(bridge);
++
++	regmap_write(rk->map, DSI_PWR_UP, 0);
++	regmap_write(rk->map, DSI_CMD_MODE, 0);
++	regmap_write(rk->map, DSI_VID_MODE, VID_MODE_BURST | VID_MODE_LP | VID_MODE_EN);
++	regmap_write(rk->map, DSI_PWR_UP, 1);
++}
++
++static void rk616_disable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
++{
++	struct rk616 *rk = bridge_to_rk616(bridge);
++
++	/* reinicia o controlador para os comandos de desligar do painel passarem */
++	regmap_write(rk->map, DSI_PWR_UP, 0);
++	regmap_write(rk->map, DSI_VID_MODE, VID_MODE_BURST | VID_MODE_LP);
++	regmap_write(rk->map, DSI_PWR_UP, 1);
++}
++
++static void rk616_post_disable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
++{
++	struct rk616 *rk = bridge_to_rk616(bridge);
++
++	regmap_write(rk->map, DSI_PHY_IF_CTRL, 0);
++	regmap_write(rk->map, DSI_PWR_UP, 0);
++	regmap_write(rk->map, DPHY(0x00), 0x01);
++	regmap_write(rk->map, DPHY(0x01), 0xe3);
++	clk_disable_unprepare(rk->mclk);
++}
++
++static const struct drm_bridge_funcs rk616_bridge_funcs = {
++	.attach = rk616_attach,
++	.mode_set = rk616_mode_set,
++	.atomic_pre_enable = rk616_pre_enable,
++	.atomic_enable = rk616_enable,
++	.atomic_disable = rk616_disable,
++	.atomic_post_disable = rk616_post_disable,
++	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
++	.atomic_create_state = drm_atomic_helper_bridge_create_state,
++};
++
++static int rk616_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct device_node *np;
++	struct rk616 *rk;
++	u32 v;
++	int ret;
++
++	rk = devm_drm_bridge_alloc(dev, struct rk616, bridge, &rk616_bridge_funcs);
++	if (IS_ERR(rk))
++		return PTR_ERR(rk);
++	rk->dev = dev;
++	i2c_set_clientdata(client, rk);
++
++	rk->mclk = devm_clk_get(dev, "mclk");
++	if (IS_ERR(rk->mclk))
++		return dev_err_probe(dev, PTR_ERR(rk->mclk), "mclk\n");
++	rk->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(rk->reset))
++		return dev_err_probe(dev, PTR_ERR(rk->reset), "reset\n");
++	rk->map = devm_regmap_init_i2c(client, &rk616_regmap);
++	if (IS_ERR(rk->map))
++		return PTR_ERR(rk->map);
++
++	ret = clk_prepare_enable(rk->mclk);
++	if (ret)
++		return ret;
++	/* só aqui: o reset também apaga os registradores do codec de áudio */
++	gpiod_set_value_cansleep(rk->reset, 1);
++	usleep_range(10000, 11000);
++	gpiod_set_value_cansleep(rk->reset, 0);
++	usleep_range(10000, 11000);
++	ret = regmap_read(rk->map, DSI_VERSION, &v);
++	if (!ret)
++		ret = regmap_multi_reg_write(rk->map, rk616_hdmi_off, ARRAY_SIZE(rk616_hdmi_off));
++	if (!ret)
++		ret = regmap_multi_reg_write(rk->map, rk616_cru_hdmi, ARRAY_SIZE(rk616_cru_hdmi));
++	clk_disable_unprepare(rk->mclk);
++	if (ret)
++		return dev_err_probe(dev, ret, "o RK616 não responde\n");
++	dev_info(dev, "RK616, DSI %08x, mclk %lu Hz\n", v, clk_get_rate(rk->mclk));
++
++	rk->bridge.of_node = dev->of_node;
++	rk->bridge.type = DRM_MODE_CONNECTOR_DSI;
++	/* antes da tela: quando ela aparece, o rockchip-drm sobe e ignora a saída que ainda não existir */
++	np = of_get_compatible_child(dev->of_node, "rockchip,rk616-hdmi");
++	if (np && !of_platform_device_create(np, NULL, dev))
++		dev_warn(dev, "sem a saída HDMI\n");
++	of_node_put(np);
++	rk->host.dev = dev;
++	rk->host.ops = &rk616_dsi_ops;
++	ret = mipi_dsi_host_register(&rk->host);
++	if (ret)
++		return ret;
++
++	np = of_get_compatible_child(dev->of_node, "rockchip,rk616-codec");
++	if (np && !of_platform_device_create(np, NULL, dev))
++		dev_warn(dev, "sem o codec de áudio\n");
++	of_node_put(np);
++	return 0;
++}
++
++static void rk616_remove(struct i2c_client *client)
++{
++	struct rk616 *rk = i2c_get_clientdata(client);
++
++	mipi_dsi_host_unregister(&rk->host);
++}
++
++static const struct of_device_id rk616_of[] = {
++	{ .compatible = "rockchip,rk616" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, rk616_of);
++
++static struct i2c_driver rk616_driver = {
++	.driver = { .name = "rk616", .of_match_table = rk616_of },
++	.probe = rk616_probe,
++	.remove = rk616_remove,
++};
++module_i2c_driver(rk616_driver);
++
++MODULE_DESCRIPTION("Rockchip RK616 RGB to MIPI DSI bridge");
++MODULE_LICENSE("GPL");
+--- a/drivers/gpu/drm/panel/Kconfig	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/gpu/drm/panel/Kconfig	2026-12-26 20:15:01.628978188 +0000
+@@ -1467,4 +1467,12 @@
+ 	  Say Y here if you want to enable support for the Xinpeng
+ 	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
+ 	  system interfaces.
++config DRM_PANEL_SJGAM_M27
++	tristate "SJGAM M27 panel"
++	depends on OF
++	depends on DRM_MIPI_DSI
++	depends on BACKLIGHT_CLASS_DEVICE
++	help
++	  600x1024 MIPI DSI panel of the SJGAM M27.
++
+ endmenu
+--- a/drivers/gpu/drm/panel/Makefile	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/gpu/drm/panel/Makefile	2026-12-26 20:15:01.629115261 +0000
+@@ -141,3 +141,4 @@
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
++obj-$(CONFIG_DRM_PANEL_SJGAM_M27) += panel-sjgam-m27.o
+--- a/drivers/gpu/drm/panel/panel-sjgam-m27.c	1970-01-01 00:00:00.000000000 +0000
++++ b/drivers/gpu/drm/panel/panel-sjgam-m27.c	2026-12-26 20:48:52.981168326 +0000
+@@ -0,0 +1,381 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Painel de 7", 600x1024, do console SJGAM M27 (placa R10-V2.3). Fabricante desconhecido.
++ * Comandos, pinos e esperas extraídos da rotina rk_lcd_init do kernel de fábrica.
++ */
++#include <linux/backlight.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/workqueue.h>
++
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_of.h>
++#include <drm/drm_panel.h>
++#include <drm/drm_probe_helper.h>
++
++struct m27 {
++	struct drm_panel panel;
++	struct mipi_dsi_device *dsi;
++	struct gpio_desc *power, *enable, *reset;
++	struct backlight_device *light;
++	struct delayed_work light_work;
++	unsigned long light_start;	/* quando a luz começou a subir, na partida */
++	unsigned long image_start;	/* quando a imagem começou */
++	unsigned int image_ms;		/* tempo de imagem somado das vezes anteriores */
++	bool lit;			/* o painel está com imagem */
++	bool on;	/* o painel tem energia e pode estar mostrando imagem */
++	enum drm_panel_orientation orientation;
++};
++
++/* b0 = abre (5a) e fecha (a5) os comandos do fabricante; b1 = página */
++static const u8 m27_init[][2] = {
++	{ 0xb0, 0x5a },
++	{ 0xb1, 0x04 }, { 0x00, 0xa8 },
++	{ 0xb1, 0x07 }, { 0x0c, 0x0d }, { 0x0d, 0xca },
++	{ 0xb1, 0x06 }, { 0x00, 0x40 }, { 0x01, 0x89 }, { 0x02, 0xad }, { 0x03, 0x75 },
++	{ 0x04, 0x32 }, { 0x05, 0x8b }, { 0x06, 0x9c }, { 0x07, 0xe6 }, { 0x08, 0xd7 },
++	{ 0x09, 0xf3 }, { 0x0a, 0x3d }, { 0x0b, 0xf0 },
++	{ 0xb1, 0x08 }, { 0x00, 0xc0 }, { 0x01, 0x80 }, { 0x02, 0x80 }, { 0x03, 0xf0 },
++	{ 0x04, 0xd9 }, { 0x05, 0xc8 }, { 0x06, 0xba }, { 0x07, 0xaf }, { 0x08, 0xa6 },
++	{ 0x09, 0x9e }, { 0x0a, 0x98 }, { 0x0b, 0x92 }, { 0x0c, 0x8d }, { 0x0d, 0x88 },
++	{ 0x0e, 0x84 }, { 0x0f, 0xff }, { 0x10, 0x6f }, { 0x11, 0xe6 }, { 0x12, 0xf0 },
++	{ 0x13, 0xff }, { 0x14, 0xcc }, { 0x15, 0x0c }, { 0x16, 0xff }, { 0x17, 0x6f },
++	{ 0x18, 0xa6 }, { 0x19, 0xf0 }, { 0x1a, 0xff }, { 0x1b, 0x0f }, { 0x1c, 0x00 },
++	{ 0x1d, 0x0f }, { 0x1e, 0x00 }, { 0x1f, 0xfc }, { 0x20, 0xff },
++	{ 0xb1, 0x09 }, { 0x00, 0x3d }, { 0x01, 0x4c }, { 0x02, 0xa6 }, { 0x03, 0xe8 },
++	{ 0x04, 0x00 }, { 0x05, 0x9b }, { 0x06, 0x46 }, { 0x07, 0x01 }, { 0x08, 0xfc },
++	{ 0x09, 0x7e }, { 0x0a, 0xbf }, { 0x0b, 0xdf }, { 0x0c, 0xef }, { 0x0d, 0x07 },
++	{ 0x0e, 0x00 }, { 0x0f, 0xfc }, { 0x10, 0xfc }, { 0x11, 0x7e }, { 0x12, 0x7e },
++	{ 0x13, 0xbf }, { 0x14, 0x1f }, { 0x15, 0x00 }, { 0x16, 0x00 }, { 0x17, 0x45 },
++	{ 0x18, 0x22 }, { 0x19, 0x1c }, { 0x1a, 0x3f }, { 0x1b, 0x3f }, { 0x1c, 0x3f },
++	{ 0x1d, 0x3f }, { 0x1e, 0xbf }, { 0x1f, 0xdf }, { 0x20, 0xef }, { 0x21, 0xf7 },
++	{ 0x22, 0xf3 }, { 0x23, 0xf3 }, { 0x24, 0xf3 }, { 0x25, 0x03 }, { 0x26, 0x00 },
++	{ 0x27, 0x00 }, { 0x28, 0x80 }, { 0x29, 0x9f }, { 0x2a, 0x9f }, { 0x2b, 0x9f },
++	{ 0x2c, 0x9f }, { 0x2d, 0xdf }, { 0x2e, 0xef }, { 0x2f, 0xf7 }, { 0x30, 0xfb },
++	{ 0x31, 0xfd }, { 0x32, 0x7e }, { 0x33, 0x3f }, { 0x34, 0x00 }, { 0x35, 0x00 },
++	{ 0x36, 0x00 }, { 0x37, 0x00 }, { 0x38, 0x40 }, { 0x39, 0xe0 }, { 0x3a, 0x0e },
++	{ 0x3b, 0x1c }, { 0x3c, 0x42 }, { 0x3d, 0x30 }, { 0x3e, 0x21 }, { 0x3f, 0x84 },
++	{ 0x40, 0x40 }, { 0x41, 0xb6 }, { 0x42, 0x0e }, { 0x43, 0x81 }, { 0x44, 0x4a },
++	{ 0x45, 0xe8 }, { 0x46, 0x98 }, { 0x47, 0x12 }, { 0x48, 0x21 }, { 0x49, 0x84 },
++	{ 0x4a, 0x13 }, { 0x4b, 0x42 }, { 0x4c, 0x08 }, { 0x4d, 0x65 }, { 0x4e, 0xeb },
++	{ 0x4f, 0x10 }, { 0x50, 0xea }, { 0x51, 0x8c }, { 0x52, 0xaf }, { 0x53, 0xad },
++	{ 0x54, 0xc1 }, { 0x55, 0x0b }, { 0x56, 0xf0 }, { 0x57, 0x01 }, { 0x58, 0xfd },
++	{ 0x59, 0xff },
++	{ 0xb1, 0x0a }, { 0x00, 0x01 }, { 0x01, 0x00 }, { 0x02, 0x00 }, { 0x03, 0x00 },
++	{ 0x04, 0x00 }, { 0x05, 0x80 }, { 0x06, 0x15 }, { 0x07, 0x02 }, { 0x08, 0x00 },
++	{ 0x09, 0x00 }, { 0x0a, 0xe0 }, { 0x0b, 0x9f }, { 0x0c, 0x7f }, { 0x0d, 0x60 },
++	{ 0x0e, 0xc7 }, { 0x0f, 0xff }, { 0x10, 0x07 }, { 0x11, 0xcb }, { 0x12, 0xc0 },
++	{ 0x13, 0xff }, { 0x14, 0x00 }, { 0x15, 0x01 }, { 0x16, 0xc0 }, { 0x17, 0x32 },
++	{ 0x18, 0x00 }, { 0x19, 0x58 }, { 0x1a, 0x02 }, { 0x1b, 0xfc }, { 0x1c, 0xab },
++	{ 0x1d, 0x74 }, { 0x1e, 0x00 }, { 0x1f, 0x00 }, { 0x20, 0x04 }, { 0x21, 0xf0 },
++	{ 0x22, 0x23 }, { 0x23, 0x0c }, { 0x24, 0xef }, { 0x25, 0x20 }, { 0x26, 0x80 },
++	{ 0x27, 0xc2 }, { 0x28, 0x01 }, { 0x29, 0x19 }, { 0x2a, 0x7c }, { 0x2b, 0xb7 },
++	{ 0x2c, 0x16 }, { 0x2d, 0xee }, { 0x2e, 0x4f }, { 0x2f, 0x61 }, { 0x30, 0xa0 },
++	{ 0x31, 0x06 }, { 0x32, 0xff }, { 0x33, 0xff }, { 0x34, 0xef }, { 0x35, 0xff },
++	{ 0xb1, 0x00 }, { 0xb0, 0xa5 },
++};
++
++static unsigned int m27_dormir_ms = 120;
++module_param_named(dormir_ms, m27_dormir_ms, uint, 0644);
++MODULE_PARM_DESC(dormir_ms, "espera depois do comando de dormir, em ms");
++
++static unsigned int m27_escuro_ms = 300;
++module_param_named(escuro_ms, m27_escuro_ms, uint, 0644);
++MODULE_PARM_DESC(escuro_ms, "na partida, tempo com imagem e sem luz, em ms");
++
++static unsigned int m27_subida_ms = 4200;
++module_param_named(subida_ms, m27_subida_ms, uint, 0644);
++MODULE_PARM_DESC(subida_ms, "na partida, tempo que a luz leva de fraca a cheia depois do escuro, em ms");
++
++static unsigned int m27_fraca = 80;
++module_param_named(fraca, m27_fraca, uint, 0644);
++MODULE_PARM_DESC(fraca, "luz no começo da subida, em milésimos do brilho escolhido");
++
++static unsigned int m27_quente_ms = 5000;
++module_param_named(quente_ms, m27_quente_ms, uint, 0644);
++MODULE_PARM_DESC(quente_ms, "tempo de imagem, em ms, depois do qual o contorno da partida já sumiu");
++
++extern unsigned int pwm_bl_teto;	/* pwm_bl.c */
++
++static struct m27 *m27_unico;
++static DEFINE_MUTEX(m27_luz_trava);
++static bool m27_sem_luz;
++
++/*
++ * Com a TV no cabo desde a partida, o painel mostra uma imagem preta sem luz por alguns segundos, só para o contorno
++ * sumir, e depois é apagado. "sem_luz" é o pedido para não acender; voltar a 0 com o painel em uso acende a luz.
++ */
++static int m27_sem_luz_set(const char *val, const struct kernel_param *kp)
++{
++	struct m27 *m;
++	bool antes;
++	int ret;
++
++	mutex_lock(&m27_luz_trava);
++	m = m27_unico;
++	antes = m27_sem_luz;
++	ret = param_set_bool(val, kp);
++	if (!ret && m && m27_sem_luz && !antes) {
++		cancel_delayed_work_sync(&m->light_work);
++		backlight_disable(m->light);
++	} else if (!ret && m && !m27_sem_luz && antes && m->lit) {
++		m->panel.backlight = NULL;
++		schedule_delayed_work(&m->light_work, 0);
++	}
++	mutex_unlock(&m27_luz_trava);
++	return ret;
++}
++
++static const struct kernel_param_ops m27_sem_luz_ops = {
++	.set = m27_sem_luz_set,
++	.get = param_get_bool,
++};
++module_param_cb(sem_luz, &m27_sem_luz_ops, &m27_sem_luz, 0644);
++MODULE_PARM_DESC(sem_luz, "mantém a luz apagada mesmo com imagem no painel");
++
++static struct m27 *to_m27(struct drm_panel *p)
++{
++	return container_of(p, struct m27, panel);
++}
++
++/*
++ * Como no kernel de fábrica: apaga a imagem, põe o painel para dormir e só então tira "enable".
++ * "power" fica ligado. Cortá-lo com a imagem ainda na tela e "enable" em alto deixa carga presa no
++ * vidro, que aparece como um brilho forte perto das bordas quando a tela volta.
++ */
++static void m27_sleep(struct m27 *m)
++{
++	struct mipi_dsi_multi_context ctx = { .dsi = m->dsi };
++
++	mipi_dsi_dcs_set_display_off_multi(&ctx);
++	mipi_dsi_msleep(&ctx, 20);
++	mipi_dsi_dcs_enter_sleep_mode_multi(&ctx);
++	msleep(m27_dormir_ms);
++	gpiod_set_value_cansleep(m->enable, 0);
++	m->on = false;
++}
++
++static int m27_prepare(struct drm_panel *panel)
++{
++	struct m27 *m = to_m27(panel);
++	struct mipi_dsi_multi_context ctx = { .dsi = m->dsi };
++	int i;
++
++	/* herdado ligado de outro kernel: apagar direito antes do reset */
++	if (m->on)
++		m27_sleep(m);
++	gpiod_set_value_cansleep(m->power, 1);
++	msleep(20);
++	gpiod_set_value_cansleep(m->enable, 1);
++	msleep(300);			/* a mesma espera do kernel de fábrica depois deste pino */
++	gpiod_set_value_cansleep(m->reset, 0);
++	msleep(10);
++	gpiod_set_value_cansleep(m->reset, 1);
++	msleep(10);
++	gpiod_set_value_cansleep(m->reset, 0);
++	msleep(120);
++
++	for (i = 0; i < ARRAY_SIZE(m27_init); i++)
++		mipi_dsi_dcs_write_buffer_multi(&ctx, m27_init[i], 2);
++	mipi_dsi_dcs_exit_sleep_mode_multi(&ctx);
++	mipi_dsi_msleep(&ctx, 200);
++	mipi_dsi_dcs_set_display_on_multi(&ctx);
++	mipi_dsi_msleep(&ctx, 50);
++	m->on = true;
++	return ctx.accum_err;
++}
++
++static void m27_light_work(struct work_struct *work)
++{
++	struct m27 *m = container_of(to_delayed_work(work), struct m27, light_work);
++	unsigned int passou, x, teto = 1000;
++
++	if (READ_ONCE(m27_sem_luz))
++		return;
++	if (!m->panel.backlight) {
++		m->panel.backlight = m->light;
++		m->light_start = jiffies;
++	}
++	passou = jiffies_to_msecs(jiffies - m->light_start);
++	if (passou < m27_subida_ms) {
++		x = passou * 1000 / m27_subida_ms;	/* sobe devagar no começo, quando o contorno é mais forte */
++		x = x * x / 1000;
++		teto = min(m27_fraca, 1000u);
++		teto += (1000 - teto) * x / 1000;
++	}
++	WRITE_ONCE(pwm_bl_teto, teto);
++	backlight_enable(m->light);
++	if (teto < 1000)
++		schedule_delayed_work(&m->light_work, msecs_to_jiffies(30));
++}
++
++/*
++ * Ao ligar na chave, o vidro começa com um contorno claro que some em alguns segundos de imagem.
++ * Por isso, na primeira vez, a luz começa bem fraca e sobe devagar: o "Carregando" do ramdisk já se lê e o contorno
++ * quase não. Quem a acende é m27_light_work, e o "bl_power" dos programas não a acende antes. Isso vale até o painel somar
++ * quente_ms de imagem, com ou sem luz. Nas outras vezes ela só espera alguns quadros inteiros.
++ */
++static int m27_enable(struct drm_panel *panel)
++{
++	struct m27 *m = to_m27(panel);
++
++	m->image_start = jiffies;
++	m->lit = true;
++	if (!panel->backlight)
++		schedule_delayed_work(&m->light_work, msecs_to_jiffies(m27_escuro_ms));
++	else
++		msleep(100);
++	return 0;
++}
++
++static int m27_disable(struct drm_panel *panel)
++{
++	struct m27 *m = to_m27(panel);
++
++	if (m->lit)
++		m->image_ms = min(m->image_ms + jiffies_to_msecs(jiffies - m->image_start), 1000000u);
++	m->lit = false;
++	cancel_delayed_work_sync(&m->light_work);
++	WRITE_ONCE(pwm_bl_teto, 1000);
++	backlight_disable(m->light);
++	panel->backlight = m->image_ms >= m27_quente_ms ? m->light : NULL;
++	return 0;
++}
++
++static int m27_unprepare(struct drm_panel *panel)
++{
++	m27_sleep(to_m27(panel));
++	return 0;	/* mesmo sem resposta do painel, a tela tem de poder desligar */
++}
++
++#define M27_MODE(decimos, tipo) {									\
++	.clock = (decimos) * 100,									\
++	.hdisplay = 600, .hsync_start = 680, .hsync_end = 681, .htotal = 741,			\
++	.vdisplay = 1024, .vsync_start = 1059, .vsync_end = 1060, .vtotal = 1085,		\
++	.width_mm = 90, .height_mm = 154,							\
++	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,					\
++	.type = DRM_MODE_TYPE_DRIVER | (tipo),							\
++}
++
++/* as duas frequências saem inteiras do CPLL de 768 MHz (divisão por 10 e por 16) */
++static const struct drm_display_mode m27_modes[] = {
++	M27_MODE(768, DRM_MODE_TYPE_PREFERRED),	/* 95,5 Hz, como no sistema de fábrica */
++	M27_MODE(480, 0),			/* 59,7 Hz, para jogos */
++};
++
++static int m27_get_modes(struct drm_panel *panel, struct drm_connector *connector)
++{
++	int i, n = 0;
++
++	drm_connector_set_panel_orientation(connector, to_m27(panel)->orientation);
++	for (i = 0; i < ARRAY_SIZE(m27_modes); i++) {
++		struct drm_display_mode *m = drm_mode_duplicate(connector->dev, &m27_modes[i]);
++
++		if (!m)
++			break;
++		drm_mode_set_name(m);
++		drm_mode_probed_add(connector, m);
++		n++;
++	}
++	connector->display_info.width_mm = m27_modes[0].width_mm;
++	connector->display_info.height_mm = m27_modes[0].height_mm;
++	return n;
++}
++
++static enum drm_panel_orientation m27_get_orientation(struct drm_panel *panel)
++{
++	return to_m27(panel)->orientation;
++}
++
++static const struct drm_panel_funcs m27_funcs = {
++	.prepare = m27_prepare,
++	.enable = m27_enable,
++	.disable = m27_disable,
++	.unprepare = m27_unprepare,
++	.get_modes = m27_get_modes,
++	.get_orientation = m27_get_orientation,
++};
++
++static int m27_probe(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	struct m27 *m;
++	int ret;
++
++	m = devm_drm_panel_alloc(dev, struct m27, panel, &m27_funcs, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(m))
++		return PTR_ERR(m);
++	m->dsi = dsi;
++	mipi_dsi_set_drvdata(dsi, m);
++
++	/* como o carregador deixou os pinos, antes de mexer neles */
++	m->enable = devm_gpiod_get(dev, "enable", GPIOD_ASIS);
++	if (IS_ERR(m->enable))
++		return dev_err_probe(dev, PTR_ERR(m->enable), "enable\n");
++	m->power = devm_gpiod_get(dev, "power", GPIOD_ASIS);
++	if (IS_ERR(m->power))
++		return dev_err_probe(dev, PTR_ERR(m->power), "power\n");
++	dev_info(dev, "na partida: enable %d, power %d\n",
++		 gpiod_get_value_cansleep(m->enable), gpiod_get_value_cansleep(m->power));
++	m->on = gpiod_get_value_cansleep(m->enable) && gpiod_get_value_cansleep(m->power);
++	gpiod_direction_output(m->enable, m->on);
++	gpiod_direction_output(m->power, m->on);
++	m->reset = devm_gpiod_get(dev, "reset", m->on ? GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
++	if (IS_ERR(m->reset))
++		return dev_err_probe(dev, PTR_ERR(m->reset), "reset\n");
++	ret = drm_of_get_panel_orientation(dev->of_node, &m->orientation);
++	if (ret)
++		return ret;
++
++	dsi->lanes = 4;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST | MIPI_DSI_MODE_LPM;
++	m->panel.prepare_prev_first = true;
++	ret = drm_panel_of_backlight(&m->panel);
++	if (ret)
++		return dev_err_probe(dev, ret, "luz da tela\n");
++	INIT_DELAYED_WORK(&m->light_work, m27_light_work);
++	m->light = m->panel.backlight;
++	m->panel.backlight = NULL;
++	backlight_disable(m->light);
++	m27_unico = m;
++	drm_panel_add(&m->panel);
++	ret = mipi_dsi_attach(dsi);
++	if (ret) {
++		m27_unico = NULL;
++		drm_panel_remove(&m->panel);
++	}
++	return ret;
++}
++
++static void m27_remove(struct mipi_dsi_device *dsi)
++{
++	struct m27 *m = mipi_dsi_get_drvdata(dsi);
++
++	mutex_lock(&m27_luz_trava);
++	m27_unico = NULL;
++	mutex_unlock(&m27_luz_trava);
++	mipi_dsi_detach(dsi);
++	cancel_delayed_work_sync(&m->light_work);
++	drm_panel_remove(&m->panel);
++}
++
++static const struct of_device_id m27_of[] = {
++	{ .compatible = "sjgam,m27-panel" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, m27_of);
++
++static struct mipi_dsi_driver m27_driver = {
++	.probe = m27_probe,
++	.remove = m27_remove,
++	.driver = { .name = "panel-sjgam-m27", .of_match_table = m27_of },
++};
++module_mipi_dsi_driver(m27_driver);
++
++MODULE_DESCRIPTION("SJGAM M27 600x1024 DSI panel");
++MODULE_LICENSE("GPL");
+--- a/drivers/gpu/drm/rockchip/rockchip_vop_reg.c	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/gpu/drm/rockchip/rockchip_vop_reg.c	2026-12-26 20:15:01.629440804 +0000
+@@ -570,7 +570,8 @@
+ };
+ 
+ static const struct vop_output rk3188_output = {
+-	.pin_pol = VOP_REG(RK3188_DSP_CTRL0, 0xf, 4),
++	.pin_pol = VOP_REG(RK3188_DSP_CTRL0, 0x7, 4),
++	.rgb_dclk_pol = VOP_REG(RK3188_DSP_CTRL0, 0x1, 7),
+ };
+ 
+ static const struct vop_common rk3188_common = {
+--- a/drivers/mmc/core/core.c	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/mmc/core/core.c	2026-12-26 20:15:01.629670053 +0000
+@@ -729,7 +729,7 @@
+ 	 * value. For the cards tested, 600ms has proven enough. If necessary,
+ 	 * this value can be increased if other problematic cards require this.
+ 	 */
+-	if (mmc_card_long_read_time(card) && data->flags & MMC_DATA_READ) {
++	if ((mmc_card_sd(card) || mmc_card_long_read_time(card)) && data->flags & MMC_DATA_READ) {
+ 		data->timeout_ns = 600000000;
+ 		data->timeout_clks = 0;
+ 	}
+--- a/drivers/power/supply/Kconfig	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/power/supply/Kconfig	2026-12-26 20:15:01.629901076 +0000
+@@ -38,6 +38,11 @@
+ config ADC_BATTERY_HELPER
+ 	tristate
+ 
++config BATTERY_M27
++	tristate "SJGAM M27 battery"
++	depends on IIO && OF
++	select MFD_SYSCON
++
+ config GENERIC_ADC_BATTERY
+ 	tristate "Generic battery support using IIO"
+ 	depends on IIO
+--- a/drivers/power/supply/Makefile	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/power/supply/Makefile	2026-12-26 20:15:01.629986188 +0000
+@@ -135,3 +135,4 @@
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
++obj-$(CONFIG_BATTERY_M27)	+= m27-battery.o
+--- a/drivers/power/supply/m27-battery.c	1970-01-01 00:00:00.000000000 +0000
++++ b/drivers/power/supply/m27-battery.c	2026-12-26 20:15:01.630039774 +0000
+@@ -0,0 +1,194 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Bateria do SJGAM M27: tensão pelo SARADC (divisor 3:1) e carga pela curva do kernel de fábrica.
++ * A placa não tem medidor nem chip de carga acessível; "carregando" quer dizer que há 5 V no USB
++ * (sinal bvalid da porta OTG, no GRF).
++ */
++#include <linux/devm-helpers.h>
++#include <linux/iio/consumer.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/property.h>
++#include <linux/regmap.h>
++
++#define GRF_SOC_STATUS0		0x00ac
++#define  OTG_BVALID		BIT(10)
++#define DIVISOR			3
++#define AMOSTRAS		16
++#define PERIODO			(5 * HZ)
++
++/*
++ * mV para 0, 10, ... 100% sem cabo, medidos numa descarga completa com o Tekken 3 (10000 s, até 3,49 V);
++ * cada degrau é um décimo do tempo de uso. Abaixo de 3,49 V é extrapolação.
++ */
++static const u16 curva[11] = { 3430, 3505, 3559, 3618, 3683, 3728, 3774, 3820, 3869, 3920, 3975 };
++#define CHEIA_MV		4170	/* com cabo; abaixo disso ainda carrega */
++#define INICIO			24	/* leituras até a tensão assentar (2 min) */
++#define SOBE			12	/* leituras para andar 1%: a tensão muda bem mais rápido que a carga */
++#define DESCE			4
++
++struct m27_bat {
++	struct power_supply *bat, *usb;
++	struct iio_channel *adc;
++	struct regmap *grf;
++	struct delayed_work work;
++	int mv, media, pct;	/* última leitura, média (uV, já sem o efeito do cabo) e carga */
++	int leituras, espera;
++	bool usb_on;
++};
++
++static int m27_bat_pct(int mv)
++{
++	const u16 *c = curva;
++	int i;
++
++	if (mv <= c[0])
++		return 0;
++	for (i = 1; i < 11; i++)
++		if (mv < c[i])
++			return (i - 1) * 10 + (mv - c[i - 1]) * 10 / (c[i] - c[i - 1]);
++	return 100;
++}
++
++/* quanto o cabo levanta a tensão: medido no M27, 100 mV perto de 4,04 V, 140 mV perto de 3,81 V e 160 a 190 mV perto de 3,70 V */
++static int m27_bat_cabo(int mv)
++{
++	return clamp(100 + (4045 - mv) * 45 / 240, 100, 170);
++}
++
++static void m27_bat_work(struct work_struct *w)
++{
++	struct m27_bat *b = container_of(w, struct m27_bat, work.work);
++	int i, v, mv = 0, alvo, antes = b->pct;
++	bool mudou, usb = b->usb_on;
++	u32 st;
++
++	if (!regmap_read(b->grf, GRF_SOC_STATUS0, &st))
++		usb = st & OTG_BVALID;
++	for (i = 0; i < AMOSTRAS; i++) {
++		if (iio_read_channel_processed(b->adc, &v) < 0)
++			goto fim;
++		mv += v * DIVISOR;
++	}
++	mv /= AMOSTRAS;
++	b->mv = mv;
++	mv = (mv - (usb ? m27_bat_cabo(mv) : 0)) * 1000;
++	if (!b->leituras)
++		b->media = mv;
++	b->media += (mv - b->media) / (b->leituras < INICIO ? 4 : 24);
++
++	/* depois do início a carga só desce sem cabo e só sobe com cabo, sempre devagar */
++	alvo = m27_bat_pct(b->media / 1000);
++	if (usb && b->mv < CHEIA_MV)
++		alvo = min(alvo, 99);
++	if (b->leituras < INICIO) {
++		b->leituras++;
++		b->pct = alvo;
++	} else if (usb ? alvo > b->pct : alvo < b->pct) {
++		if (++b->espera >= (usb ? SOBE : DESCE)) {
++			b->pct += usb ? 1 : -1;
++			b->espera = 0;
++		}
++	} else {
++		b->espera = 0;
++	}
++	mudou = usb != b->usb_on;
++	b->usb_on = usb;
++	if (mudou)
++		power_supply_changed(b->usb);
++	if (mudou || antes != b->pct)
++		power_supply_changed(b->bat);
++fim:
++	schedule_delayed_work(&b->work, PERIODO);
++}
++
++static int m27_bat_get(struct power_supply *psy, enum power_supply_property p, union power_supply_propval *v)
++{
++	struct m27_bat *b = power_supply_get_drvdata(psy);
++
++	switch (p) {
++	case POWER_SUPPLY_PROP_STATUS:
++		v->intval = !b->usb_on ? POWER_SUPPLY_STATUS_DISCHARGING :
++			    b->pct == 100 ? POWER_SUPPLY_STATUS_FULL : POWER_SUPPLY_STATUS_CHARGING;
++		return 0;
++	case POWER_SUPPLY_PROP_PRESENT:
++		v->intval = 1;
++		return 0;
++	case POWER_SUPPLY_PROP_ONLINE:
++		v->intval = b->usb_on;
++		return 0;
++	case POWER_SUPPLY_PROP_TECHNOLOGY:
++		v->intval = POWER_SUPPLY_TECHNOLOGY_LION;
++		return 0;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		v->intval = b->mv * 1000;
++		return 0;
++	case POWER_SUPPLY_PROP_CAPACITY:
++		v->intval = max(b->pct, 0);
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const enum power_supply_property bat_props[] = {
++	POWER_SUPPLY_PROP_STATUS, POWER_SUPPLY_PROP_PRESENT, POWER_SUPPLY_PROP_TECHNOLOGY,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW, POWER_SUPPLY_PROP_CAPACITY,
++};
++static const enum power_supply_property usb_props[] = { POWER_SUPPLY_PROP_ONLINE };
++
++static const struct power_supply_desc bat_desc = {
++	.name = "battery", .type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = bat_props, .num_properties = ARRAY_SIZE(bat_props), .get_property = m27_bat_get,
++};
++static const struct power_supply_desc usb_desc = {
++	.name = "usb", .type = POWER_SUPPLY_TYPE_USB,
++	.properties = usb_props, .num_properties = ARRAY_SIZE(usb_props), .get_property = m27_bat_get,
++};
++
++static int m27_bat_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct power_supply_config cfg = { .fwnode = dev_fwnode(dev) };
++	struct m27_bat *b = devm_kzalloc(dev, sizeof(*b), GFP_KERNEL);
++	int ret;
++
++	if (!b)
++		return -ENOMEM;
++	b->pct = -1;
++	cfg.drv_data = b;
++	b->adc = devm_iio_channel_get(dev, NULL);
++	if (IS_ERR(b->adc))
++		return dev_err_probe(dev, PTR_ERR(b->adc), "adc\n");
++	b->grf = syscon_regmap_lookup_by_phandle(dev->of_node, "rockchip,grf");
++	if (IS_ERR(b->grf))
++		return dev_err_probe(dev, PTR_ERR(b->grf), "grf\n");
++	b->bat = devm_power_supply_register(dev, &bat_desc, &cfg);
++	if (IS_ERR(b->bat))
++		return PTR_ERR(b->bat);
++	b->usb = devm_power_supply_register(dev, &usb_desc, &cfg);
++	if (IS_ERR(b->usb))
++		return PTR_ERR(b->usb);
++	ret = devm_delayed_work_autocancel(dev, &b->work, m27_bat_work);
++	if (ret)
++		return ret;
++	schedule_delayed_work(&b->work, 0);
++	return 0;
++}
++
++static const struct of_device_id m27_bat_of[] = {
++	{ .compatible = "sjgam,m27-battery" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, m27_bat_of);
++
++static struct platform_driver m27_bat_driver = {
++	.driver = { .name = "m27-battery", .of_match_table = m27_bat_of },
++	.probe = m27_bat_probe,
++};
++module_platform_driver(m27_bat_driver);
++
++MODULE_DESCRIPTION("SJGAM M27 battery gauge");
++MODULE_LICENSE("GPL");
+--- a/drivers/usb/dwc2/platform.c	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/usb/dwc2/platform.c	2026-12-26 20:15:01.630209529 +0000
+@@ -7,6 +7,7 @@
+ 
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/moduleparam.h>
+ #include <linux/slab.h>
+ #include <linux/clk.h>
+ #include <linux/device.h>
+@@ -49,11 +50,23 @@
+  *   OTG  DEV  any    :  DEV
+  *   OTG  OTG  any    :  dr_mode
+  */
++/*
++ * M27: a única USB-C serve ao PC (ADB) e, a pedido, a um controle. O papel é lido no probe; quem troca
++ * solta o driver, escreve aqui e o prende de novo:
++ *   echo 10180000.usb >/sys/bus/platform/drivers/dwc2/unbind
++ *   echo 1 >/sys/module/dwc2/parameters/m27_host      (0 = PC)
++ *   echo 10180000.usb >/sys/bus/platform/drivers/dwc2/bind
++ */
++static bool m27_host;
++module_param(m27_host, bool, 0644);
++
+ static int dwc2_get_dr_mode(struct dwc2_hsotg *hsotg)
+ {
+ 	enum usb_dr_mode mode;
+ 
+ 	hsotg->dr_mode = usb_get_dr_mode(hsotg->dev);
++	if (m27_host && device_property_read_bool(hsotg->dev, "sjgam,papel-trocavel"))
++		hsotg->dr_mode = USB_DR_MODE_HOST;
+ 	if (hsotg->dr_mode == USB_DR_MODE_UNKNOWN)
+ 		hsotg->dr_mode = USB_DR_MODE_OTG;
+ 
+--- a/sound/soc/codecs/Kconfig	2026-12-20 20:38:16.000000000 +0000
++++ b/sound/soc/codecs/Kconfig	2026-12-26 20:15:01.630342107 +0000
+@@ -1717,6 +1717,10 @@
+ 	depends on ARCH_ROCKCHIP || COMPILE_TEST
+ 	select REGMAP_MMIO
+ 
++config SND_SOC_RK616
++	tristate "Rockchip RK616 audio CODEC (playback)"
++	depends on DRM_RK616
++
+ config SND_SOC_RK817
+ 	tristate "Rockchip RK817 audio CODEC"
+ 	depends on MFD_RK8XX || COMPILE_TEST
+--- a/sound/soc/codecs/Makefile	2026-12-20 20:38:16.000000000 +0000
++++ b/sound/soc/codecs/Makefile	2026-12-26 20:15:01.630451042 +0000
+@@ -237,6 +237,7 @@
+ snd-soc-pm4125-sdw-y := pm4125-sdw.o
+ snd-soc-rk3308-y := rk3308_codec.o
+ snd-soc-rk3328-y := rk3328_codec.o
++snd-soc-rk616-y := rk616_codec.o
+ snd-soc-rk817-y := rk817_codec.o
+ snd-soc-rl6231-y := rl6231.o
+ snd-soc-rt-sdw-common-y := rt-sdw-common.o
+@@ -683,6 +684,7 @@
+ obj-$(CONFIG_SND_SOC_PM4125) += snd-soc-pm4125-sdw.o
+ endif
+ obj-$(CONFIG_SND_SOC_RK3308)	+= snd-soc-rk3308.o
++obj-$(CONFIG_SND_SOC_RK616)	+= snd-soc-rk616.o
+ obj-$(CONFIG_SND_SOC_RK3328)	+= snd-soc-rk3328.o
+ obj-$(CONFIG_SND_SOC_RK817)	+= snd-soc-rk817.o
+ obj-$(CONFIG_SND_SOC_RL6231)	+= snd-soc-rl6231.o
+--- a/sound/soc/codecs/rk616_codec.c	1970-01-01 00:00:00.000000000 +0000
++++ b/sound/soc/codecs/rk616_codec.c	2026-12-26 20:54:55.926199519 +0000
+@@ -0,0 +1,331 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Codec de áudio do Rockchip RK616: só a reprodução (DAC para a saída do alto-falante).
++ *
++ * O RK616 fica no I2C; quem o liga e lhe dá o relógio é a ponte de vídeo (drm/bridge/rk616.c), que
++ * também cria este dispositivo. O relógio (mclk) é o mesmo do painel e NÃO pode mudar com a tela
++ * ligada, por isso a taxa é fixa em mclk / 256.
++ *
++ * A sequência é a do driver GPL da Rockchip (rk616_codec.c, kernel 3.0), com o volume do kernel de
++ * fábrica do SJGAM M27. Alto-falante e fone usam a mesma saída; com o fone, só o amplificador desliga.
++ */
++#include <linux/clk.h>
++#include <linux/cleanup.h>
++#include <linux/completion.h>
++#include <linux/delay.h>
++#include <linux/devm-helpers.h>
++#include <linux/gpio/consumer.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++#include <sound/tlv.h>
++
++#define CRU_IO_CON0		0x0088
++#define  I2S1_OUT_DISABLE	BIT(13)
++#define  I2S0_OUT_DISABLE	BIT(12)
++#define  I2S1_PD_DISABLE	BIT(4)
++#define  I2S0_PD_DISABLE	BIT(3)
++#define CRU_IO_CON1		0x008c
++#define  I2S1_SI_EN		BIT(4)
++#define  I2S0_SI_EN		BIT(3)
++#define HIWORD(mask, val)	((u32)(mask) << 16 | (val))
++
++#define RK616_RESET		0x0800
++#define RK616_DAC_INT_CTL1	0x0810
++#define  DAC_VWL		GENMASK(6, 5)
++#define  DAC_VWL_16		(0 << 5)
++#define  DAC_VWL_24		(2 << 5)
++#define  DAC_DF_I2S		(2 << 3)
++#define RK616_DAC_INT_CTL2	0x0814
++#define  DAC_WL_32		(3 << 2)
++#define  DAC_RST_DIS		BIT(1)
++#define RK616_CLK_CHPUMP	0x081c
++#define RK616_SPKL_CTL		0x088c
++#define RK616_SPKR_CTL		0x0890
++#define  SPK_VOL		GENMASK(4, 0)
++#define  SPK_VOL_MAX		23	/* -4,5 dB: o máximo do sistema de fábrica */
++#define RK616_ZC_CTL1		0x08ac
++#define RK616_ZC_CTL2		0x08b0
++
++struct rk616_codec {
++	struct regmap *map;
++	struct gpio_desc *amp, *hp;
++	struct delayed_work hp_work, reinicio;
++	struct mutex lock;		/* amp, tocando */
++	struct completion pronto;	/* o preparo da partida terminou */
++	bool tocando, falante;
++	unsigned int vol[2];
++};
++
++static const struct reg_sequence rk616_on[] = {
++	{ 0x0804, 0x46 },		/* modulador do DAC em 1,5x */
++	{ 0x0868, 0x02 },		/* referências */
++	{ 0x086c, 0x0f },
++	{ 0x086c, 0x00 },		/* DACs e relógios ligados */
++	{ 0x086c, 0x30 },
++	{ 0x0874, 0x14 },		/* misturador ligado ... */
++	{ 0x0874, 0x00 },		/* ... e pronto */
++	{ 0x0878, 0xee },		/* DAC E e D no misturador */
++};
++
++static const struct reg_sequence rk616_off[] = {
++	{ RK616_SPKR_CTL, 0xe0 }, { RK616_SPKL_CTL, 0xe0 }, { 0x0878, 0xff },
++	{ 0x0874, 0x3c }, { 0x086c, 0x3f }, { 0x0868, 0xff },
++};
++
++/*
++ * Quando a placa liga fria, o codec às vezes fica mudo com todos os registradores certos, e nem o pino de
++ * reset do chip repete isso depois que o som já saiu uma vez. Nas partidas mudas medidas no M27, o som
++ * voltou depois de um tempo com a bomba de carga no padrão do chip (ligada) e a parte analógica ligada,
++ * seguido dos ajustes de rk616_ajustes. Hipótese: capacitores que precisam carregar antes. Por isso os
++ * ajustes só entram no fim do preparo, que corre em segundo plano logo depois da partida.
++ */
++static const struct reg_sequence rk616_reinicio[] = {
++	{ RK616_RESET, 0x00, 200000 }, { RK616_RESET, 0xfc, 200000 }, { RK616_RESET, 0x43, 200000 },
++};
++static const struct reg_sequence rk616_ajustes[] = {
++	{ RK616_CLK_CHPUMP, 0x41 },	/* bomba de carga desligada */
++	{ RK616_ZC_CTL1, 0x3f }, { RK616_ZC_CTL2, 0xff },
++	{ CRU_IO_CON1, HIWORD(I2S1_SI_EN | I2S0_SI_EN, I2S0_SI_EN) },
++};
++#define PREPARO_1		(5 * HZ)	/* desde a partida do driver */
++#define PREPARO_2_MS		3000		/* depois do segundo reinício */
++
++/* chamar com lock */
++static void rk616_codec_amp(struct rk616_codec *rk)
++{
++	bool fone = rk->hp && gpiod_get_value_cansleep(rk->hp) > 0;
++
++	gpiod_set_value_cansleep(rk->amp, rk->tocando && rk->falante && !fone);
++}
++
++static void rk616_codec_hp_work(struct work_struct *w)
++{
++	struct rk616_codec *rk = container_of(w, struct rk616_codec, hp_work.work);
++
++	guard(mutex)(&rk->lock);
++	rk616_codec_amp(rk);
++}
++
++static void rk616_codec_reinicio(struct work_struct *w)
++{
++	struct rk616_codec *rk = container_of(w, struct rk616_codec, reinicio.work);
++
++	/* sem o lock: ninguém toca antes de "pronto", e o menu não pode ficar parado se o volume for mexido agora */
++	regmap_multi_reg_write(rk->map, rk616_off, ARRAY_SIZE(rk616_off));
++	regmap_multi_reg_write(rk->map, rk616_reinicio, ARRAY_SIZE(rk616_reinicio));
++	regmap_multi_reg_write(rk->map, rk616_on, ARRAY_SIZE(rk616_on));
++	msleep(PREPARO_2_MS);
++	regmap_multi_reg_write(rk->map, rk616_off, ARRAY_SIZE(rk616_off));
++	regmap_multi_reg_write(rk->map, rk616_ajustes, ARRAY_SIZE(rk616_ajustes));
++	complete_all(&rk->pronto);
++}
++
++static irqreturn_t rk616_codec_hp_irq(int irq, void *p)
++{
++	struct rk616_codec *rk = p;
++
++	mod_delayed_work(system_wq, &rk->hp_work, msecs_to_jiffies(100));
++	return IRQ_HANDLED;
++}
++
++static int rk616_codec_hw_params(struct snd_pcm_substream *ss, struct snd_pcm_hw_params *params,
++				 struct snd_soc_dai *dai)
++{
++	struct rk616_codec *rk = snd_soc_dai_get_drvdata(dai);
++
++	/*
++	 * O preparo apaga o que é escrito aqui. Só espera: flush_delayed_work() o adiantaria, e sem os segundos
++	 * de carga o som às vezes sai mudo. O menu abre antes de ele acabar, então isto pode acontecer.
++	 */
++	if (!wait_for_completion_timeout(&rk->pronto, msecs_to_jiffies(15000)))
++		return -ETIMEDOUT;
++	regmap_write(rk->map, RK616_DAC_INT_CTL1, DAC_DF_I2S |
++		     (params_width(params) == 16 ? DAC_VWL_16 : DAC_VWL_24));
++	regmap_write(rk->map, RK616_DAC_INT_CTL2, DAC_WL_32 | DAC_RST_DIS);
++	return regmap_write(rk->map, CRU_IO_CON0,
++			    HIWORD(I2S1_OUT_DISABLE | I2S0_OUT_DISABLE | I2S1_PD_DISABLE | I2S0_PD_DISABLE,
++				   I2S1_OUT_DISABLE | I2S0_OUT_DISABLE | I2S0_PD_DISABLE));
++}
++
++static int rk616_codec_mute(struct snd_soc_dai *dai, int mute, int stream)
++{
++	struct rk616_codec *rk = snd_soc_dai_get_drvdata(dai);
++	int i, ret = 0;
++
++	guard(mutex)(&rk->lock);
++	if (rk->tocando == !mute)
++		return 0;
++	rk->tocando = !mute;
++	if (mute) {
++		rk616_codec_amp(rk);	/* o amplificador sai antes, para não estalar */
++		msleep(20);
++		return regmap_multi_reg_write(rk->map, rk616_off, ARRAY_SIZE(rk616_off));
++	}
++	ret = regmap_multi_reg_write(rk->map, rk616_on, ARRAY_SIZE(rk616_on));
++	for (i = 0; i < 2 && !ret; i++) {
++		unsigned int r = i ? RK616_SPKR_CTL : RK616_SPKL_CTL;
++
++		regmap_write(rk->map, r, 0x60 | rk->vol[i]);	/* ligado e mudo */
++		ret = regmap_write(rk->map, r, rk->vol[i]);
++	}
++	msleep(100);			/* a saída assenta antes do amplificador */
++	rk616_codec_amp(rk);
++	return ret;
++}
++
++static const struct snd_soc_dai_ops rk616_codec_dai_ops = {
++	.hw_params = rk616_codec_hw_params,
++	.mute_stream = rk616_codec_mute,
++	.no_capture_mute = 1,
++};
++
++static struct snd_soc_dai_driver rk616_codec_dai = {
++	.name = "rk616-hifi",
++	.playback = {
++		.stream_name = "Playback",
++		.channels_min = 2,
++		.channels_max = 2,
++		.rates = SNDRV_PCM_RATE_44100,
++		.formats = SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE,
++	},
++	.ops = &rk616_codec_dai_ops,
++};
++
++static int rk616_vol_get(struct snd_kcontrol *k, struct snd_ctl_elem_value *u)
++{
++	struct rk616_codec *rk = snd_soc_component_get_drvdata(snd_kcontrol_chip(k));
++
++	u->value.integer.value[0] = rk->vol[0];
++	u->value.integer.value[1] = rk->vol[1];
++	return 0;
++}
++
++static int rk616_vol_put(struct snd_kcontrol *k, struct snd_ctl_elem_value *u)
++{
++	struct rk616_codec *rk = snd_soc_component_get_drvdata(snd_kcontrol_chip(k));
++	int i, mudou = 0;
++
++	guard(mutex)(&rk->lock);
++	for (i = 0; i < 2; i++)
++		if (u->value.integer.value[i] < 0 || u->value.integer.value[i] > SPK_VOL_MAX)
++			return -EINVAL;
++	for (i = 0; i < 2; i++) {
++		if (rk->vol[i] == u->value.integer.value[i])
++			continue;
++		rk->vol[i] = u->value.integer.value[i];
++		mudou = 1;
++		if (rk->tocando)
++			regmap_update_bits(rk->map, i ? RK616_SPKR_CTL : RK616_SPKL_CTL, SPK_VOL, rk->vol[i]);
++	}
++	return mudou;
++}
++
++static int rk616_spk_get(struct snd_kcontrol *k, struct snd_ctl_elem_value *u)
++{
++	struct rk616_codec *rk = snd_soc_component_get_drvdata(snd_kcontrol_chip(k));
++
++	u->value.integer.value[0] = rk->falante;
++	return 0;
++}
++
++static int rk616_spk_put(struct snd_kcontrol *k, struct snd_ctl_elem_value *u)
++{
++	struct rk616_codec *rk = snd_soc_component_get_drvdata(snd_kcontrol_chip(k));
++	bool v = u->value.integer.value[0];
++
++	guard(mutex)(&rk->lock);
++	if (rk->falante == v)
++		return 0;
++	rk->falante = v;
++	rk616_codec_amp(rk);
++	return 1;
++}
++
++static const DECLARE_TLV_DB_SCALE(rk616_vol_tlv, -3900, 150, 0);
++
++static const struct snd_kcontrol_new rk616_codec_controls[] = {
++	SOC_DOUBLE_R_EXT_TLV("Master Playback Volume", RK616_SPKL_CTL, RK616_SPKR_CTL, 0, SPK_VOL_MAX, 0,
++			     rk616_vol_get, rk616_vol_put, rk616_vol_tlv),
++	SOC_SINGLE_BOOL_EXT("Speaker Playback Switch", 0, rk616_spk_get, rk616_spk_put),
++};
++
++static const struct snd_soc_component_driver rk616_codec_component = {
++	.controls = rk616_codec_controls,
++	.num_controls = ARRAY_SIZE(rk616_codec_controls),
++	.endianness = 1,
++};
++
++static int rk616_codec_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct rk616_codec *rk;
++	struct clk *mclk;
++	int ret;
++
++	rk = devm_kzalloc(dev, sizeof(*rk), GFP_KERNEL);
++	if (!rk)
++		return -ENOMEM;
++	mutex_init(&rk->lock);
++	init_completion(&rk->pronto);
++	rk->falante = false;		/* quem usa liga pelo controle "Speaker Playback Switch" */
++	rk->vol[0] = rk->vol[1] = 10;	/* -24 dB: começa baixo */
++	platform_set_drvdata(pdev, rk);
++
++	rk->map = dev_get_regmap(dev->parent, NULL);
++	if (!rk->map)
++		return -ENODEV;
++	/* o codec perde os registradores sem o mclk e a ponte o solta quando a tela apaga */
++	mclk = devm_clk_get_enabled(dev->parent, "mclk");
++	if (IS_ERR(mclk))
++		return dev_err_probe(dev, PTR_ERR(mclk), "mclk\n");
++	rk->amp = devm_gpiod_get(dev, "amp", GPIOD_OUT_LOW);
++	if (IS_ERR(rk->amp))
++		return dev_err_probe(dev, PTR_ERR(rk->amp), "amp\n");
++	rk->hp = devm_gpiod_get_optional(dev, "hp-det", GPIOD_IN);
++	if (IS_ERR(rk->hp))
++		return dev_err_probe(dev, PTR_ERR(rk->hp), "hp-det\n");
++
++	regmap_write(rk->map, RK616_RESET, 0xfc);
++	msleep(10);
++	regmap_write(rk->map, RK616_RESET, 0x43);
++	msleep(10);
++	ret = regmap_multi_reg_write(rk->map, rk616_on, ARRAY_SIZE(rk616_on));
++	if (ret)
++		return dev_err_probe(dev, ret, "o RK616 não responde\n");
++
++	ret = devm_delayed_work_autocancel(dev, &rk->hp_work, rk616_codec_hp_work);
++	if (ret)
++		return ret;
++	ret = devm_delayed_work_autocancel(dev, &rk->reinicio, rk616_codec_reinicio);
++	if (ret)
++		return ret;
++	schedule_delayed_work(&rk->reinicio, PREPARO_1);
++	if (rk->hp) {
++		ret = devm_request_irq(dev, gpiod_to_irq(rk->hp), rk616_codec_hp_irq,
++				       IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING, "fone", rk);
++		if (ret)
++			return dev_err_probe(dev, ret, "interrupção do fone\n");
++	}
++	return devm_snd_soc_register_component(dev, &rk616_codec_component, &rk616_codec_dai, 1);
++}
++
++static const struct of_device_id rk616_codec_of[] = {
++	{ .compatible = "rockchip,rk616-codec" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, rk616_codec_of);
++
++static struct platform_driver rk616_codec_driver = {
++	.driver = { .name = "rk616-codec", .of_match_table = rk616_codec_of },
++	.probe = rk616_codec_probe,
++};
++module_platform_driver(rk616_codec_driver);
++
++MODULE_DESCRIPTION("Rockchip RK616 audio codec, playback only");
++MODULE_LICENSE("GPL");
+--- a/drivers/video/backlight/pwm_bl.c	2026-12-20 20:38:16.000000000 +0000
++++ b/drivers/video/backlight/pwm_bl.c	2026-12-26 20:25:31.191443416 +0000
+@@ -72,6 +72,12 @@
+ 	pb->enabled = false;
+ }
+ 
++/*
++ * M27: teto da luz, em milésimos do que o brilho pede. O driver do painel o sobe aos poucos na partida, sem mexer
++ * no brilho que os programas escolhem.
++ */
++unsigned int pwm_bl_teto = 1000;
++
+ static int compute_duty_cycle(struct pwm_bl_data *pb, int brightness, struct pwm_state *state)
+ {
+ 	unsigned int lth = pb->lth_brightness;
+@@ -84,6 +90,8 @@
+ 
+ 	duty_cycle *= state->period - lth;
+ 	do_div(duty_cycle, pb->scale);
++	duty_cycle *= min(READ_ONCE(pwm_bl_teto), 1000u);
++	do_div(duty_cycle, 1000);
+ 
+ 	return duty_cycle + lth;
+ }

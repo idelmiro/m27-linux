@@ -1,0 +1,2 @@
+source "$BR2_EXTERNAL_M27_PATH/package/retroarch/Config.in"
+source "$BR2_EXTERNAL_M27_PATH/package/nucleos.in"

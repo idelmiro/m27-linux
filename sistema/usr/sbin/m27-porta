@@ -1,0 +1,55 @@
+#!/bin/sh
+# Troca o papel da USB-C sozinho: ligada a um PC, é o console (ADB e serial); num hub com carregador, recebe o controle.
+# Sem 5 V na porta, ou com um PC do outro lado, ela fica no modo PC. Aberto pelo m27-usb. Registro: /run/m27/porta.log
+X=10180000.usb; R=${M27_RAIZ:-}
+P=$R/sys/module/dwc2/parameters/m27_host; D=$R/sys/bus/platform/drivers/dwc2; A=$R/sys/bus/platform/devices/$X
+T=$R/sys/class/power_supply/usb/online; S=$R/sys/class/udc/$X/state; G=$R/sys/kernel/config/usb_gadget/m27; F=$R/run/m27/usb-controle
+exec >>$R/run/m27/porta.log 2>&1
+[ -e $P ] || { echo "este kernel não troca o papel da USB"; exit 0; }
+le() { v=; read -r v 2>/dev/null <$1; }
+diz() { echo "$(cut -d. -f1 /proc/uptime) s: $*"; }
+# algo ligado na porta (o hub conta, mesmo sem o receptor)
+aparelho() { for d in $A/usb*/[0-9]*-[0-9]; do [ -e $d/idVendor ] && return 0; done; return 1; }
+# controle simples pede 500 mA e o kernel o recusa num hub que diz não ter fonte; aqui há carregador, então aceita
+aceita() { for d in $A/usb*/*-*/ $A/usb*/*-*/*-*.*/; do
+	[ -e $d/bConfigurationValue ] || continue
+	le $d/bConfigurationValue; [ -z "$v" ] && { diz "aceitando ${d%/}"; echo 1 >$d/bConfigurationValue; }
+done; }
+papel() {
+	[ $1 = 1 ] && { : >$F; echo "" >$G/UDC; sleep 1; }
+	echo $X >$D/unbind; echo $1 >$P; sleep 1; echo $X >$D/bind
+	[ $1 = 1 ] || rm -f $F   # sem este arquivo, o m27-usb religa o ADB em até 3 s
+}
+controle() {
+	diz "modo controle"; papel 1
+	i=0; while ! aparelho; do
+		i=$((i+1)); [ $i -gt 8 ] && { diz "nada na porta; volta ao modo PC"; papel 0; return 1; }
+		sleep 1
+	done
+	diz "aparelho na porta"
+	# fica até tirarem o hub: 4 s sem nenhum aparelho ou 6 s sem os 5 V
+	n=0; q=0; while [ $n -lt 4 ] && [ $q -lt 6 ]; do
+		sleep 1
+		aceita
+		if aparelho; then n=0; else n=$((n+1)); fi
+		le $T; if [ "$v" = 1 ]; then q=0; else q=$((q+1)); fi
+	done
+	diz "o hub saiu; volta ao modo PC"; papel 0
+}
+# c: segundos com 5 V e sem PC; e: quanto esperar; t: tentativas sem achar nada (só carregador: para na terceira)
+c=0; e=8; t=0; z=0
+while :; do
+	sleep 2
+	le $T; cinco=$v; le $S; estado=$v
+	if [ "$cinco" != 1 ]; then
+		c=0; e=8; t=0; z=$((z+2))
+		# o cabo saiu e o kernel não percebeu: solta o gadget, que o m27-usb religa, para o próximo cabo contar do zero
+		[ $z = 2 ] && [ "$estado" = configured ] && { diz "sem cabo, mas ainda ligada ao PC; religando"; echo "" >$G/UDC; }
+		continue
+	fi
+	z=0
+	case $estado in default|addressed|configured|suspended) c=0; e=8; t=0; continue ;; esac
+	[ $t -ge 3 ] && continue
+	c=$((c+2)); [ $c -lt $e ] && continue
+	c=0; if controle; then e=8; t=0; else t=$((t+1)); e=$((e*4)); fi
+done

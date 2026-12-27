@@ -1,0 +1,3 @@
+# Os botoes do console sao um teclado de GPIO. O RetroArch so le controle com ID_INPUT_JOYSTICK, e o
+# driver de entrada "udev" dele nao abre sem pelo menos um teclado: por isso as duas marcas.
+SUBSYSTEM=="input", ATTRS{name}=="gpio-keys", ENV{ID_INPUT}="1", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_INPUT_KEY}="1", ENV{ID_INPUT_KEYBOARD}="1"

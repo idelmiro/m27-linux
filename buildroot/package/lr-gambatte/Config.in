@@ -1,0 +1,6 @@
+config BR2_PACKAGE_LR_GAMBATTE
+	bool "lr-gambatte"
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_ZLIB
+	help
+	  Game Boy e Game Boy Color. Nucleo libretro.

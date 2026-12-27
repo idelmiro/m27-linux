@@ -1,0 +1,6 @@
+config BR2_PACKAGE_LR_DESMUME
+	bool "lr-desmume"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Nintendo DS (recompilador ARM, video por software). Nucleo libretro.
+	  O pacote das fontes vem de fontes-3d.sh.

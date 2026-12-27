@@ -1,0 +1,76 @@
+--- a/tasks/task_screenshot.c	2026-12-26 18:12:22.446719113 +0000
++++ b/tasks/task_screenshot.c	2026-12-26 18:12:22.449033353 +0000
+@@ -493,6 +493,25 @@
+       if (vp.height > video_st->height)
+          vp.height = video_st->height;
+ 
++      /* Foto de save: metade do tamanho basta para a lista e gasta um quarto do tempo para comprimir. */
++      if (savestate && vp.width >= 640)
++      {
++         unsigned x, y, c;
++         unsigned larg = vp.width / 2, alt = vp.height / 2, linha = vp.width * 3;
++         uint8_t *out  = buffer;
++
++         for (y = 0; y < alt; y++)
++         {
++            const uint8_t *a = buffer + (size_t)y * 2 * linha;
++            const uint8_t *b = a + linha;
++            for (x = 0; x < larg; x++, a += 6, b += 6)
++               for (c = 0; c < 3; c++)
++                  *out++ = (a[c] + a[c + 3] + b[c] + b[c + 3] + 2) >> 2;
++         }
++         vp.width  = larg;
++         vp.height = alt;
++      }
++
+       /* Data read from viewport is in bottom-up order, suitable for BMP. */
+       if (screenshot_dump(screenshot_dir,
+                name_base,
+--- a/intl/msg_hash_pt_br.h	2026-12-26 18:12:22.447222571 +0000
++++ b/intl/msg_hash_pt_br.h	2026-12-26 18:12:22.451842561 +0000
+@@ -14427,6 +14427,14 @@
+    "Salvando tipo de RAM"
+    )
+ MSG_HASH(
++   MSG_SAVED_STATE_TO_SLOT,
++   "Jogo salvo · Espaço %d"
++   )
++MSG_HASH(
++   MSG_LOADED_STATE_FROM_SLOT,
++   "Save carregado · Espaço %d"
++   )
++MSG_HASH(
+    MSG_SAVING_STATE,
+    "Salvando"
+    )
+--- a/intl/msg_hash_es.h	2026-12-26 18:12:22.447807822 +0000
++++ b/intl/msg_hash_es.h	2026-12-26 18:12:22.460228698 +0000
+@@ -14316,7 +14316,7 @@
+    )
+ MSG_HASH(
+    MSG_LOADED_STATE_FROM_SLOT,
+-   "Se ha cargado el guardado rápido de la posición: %d."
++   "Guardado cargado · Espacio %d"
+    )
+ MSG_HASH(
+    MSG_LOADED_STATE_FROM_SLOT_AUTO,
+@@ -14520,7 +14520,7 @@
+    )
+ MSG_HASH(
+    MSG_SAVED_STATE_TO_SLOT,
+-   "Se ha creado un guardado rápido en la posición: %d."
++   "Partida guardada · Espacio %d"
+    )
+ MSG_HASH(
+    MSG_SAVED_STATE_TO_SLOT_AUTO,
+--- a/libretro-common/queues/task_queue.c	2026-12-26 18:13:21.437269186 +0000
++++ b/libretro-common/queues/task_queue.c	2026-12-26 18:13:21.440909218 +0000
+@@ -120,7 +120,7 @@
+             task_queue_msg_push(task, 1, 60, true, "%s: %s",
+                "Task failed", task->title);
+          else
+-            task_queue_msg_push(task, 1, 60, false, "100%%: %s", task->title);
++            task_queue_msg_push(task, 1, 60, false, "%s", task->title);
+       }
+       else
+       {

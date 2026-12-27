@@ -1,0 +1,23 @@
+#!/bin/sh
+# m27-port ENTRADA.port: abre um port, isto é, um programa feito para o console, sem o RetroArch. Quem chama é o launcher,
+# que já soltou a tela, põe o processador no máximo e espera este processo acabar. Ver docs/PORTS.md.
+#   pasta=nome      pasta do port dentro de /jogos
+#   programa=nome   o executável dentro dela
+R=${M27_RUN:-/run/m27}; J=${M27_JOGOS:-/jogos}; ETC=${M27_ETC:-/etc/m27}
+falha() { echo "m27-port: $*" >&2; exit 1; }
+linha() { sed -n "s/^$1=//p" "$E" | tr -d '\r' | head -n 1; }
+E=$1; [ -f "$E" ] || falha "sem entrada: $E"
+pasta=$(linha pasta); programa=$(linha programa)
+case $pasta in ''|*/*|.*) falha "pasta invalida: '$pasta'" ;; esac
+case $programa in ''|*/*|.*) falha "programa invalido: '$programa'" ;; esac
+cd "$J/$pasta" 2>/dev/null || falha "falta a pasta $J/$pasta"
+[ -f "$programa" ] || falha "falta o programa $J/$pasta/$programa"
+export HOME=$PWD XDG_RUNTIME_DIR=/run SDL_VIDEODRIVER=kmsdrm
+# na TV a imagem já nasce deitada e o som sai pela HDMI
+if [ -e "$R/tv" ]; then export M27_GIRO=0 ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:$ETC/tv-som.conf; else export M27_GIRO=1; fi
+# os botões do console, para quem usa SDL_GameController
+export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,gpio-keys,a:b0,b:b1,y:b2,x:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,dpup:b10,dpdown:b11,dpleft:b12,dpright:b13,-lefty:b14,+lefty:b15,-leftx:b16,+leftx:b17,platform:Linux,"
+[ -f port.env ] && . ./port.env
+# m27-tv, m27-wifi, m27-usb e m27-fim reconhecem um jogo aberto pelo nome do processo: o port roda com o mesmo nome
+mkdir -p "$R/port" && ln -sfn "$PWD/$programa" "$R/port/retroarch" || falha "sem $R/port"
+exec "$R/port/retroarch"
