@@ -1,12 +1,12 @@
 #!/bin/bash
 # montar-sistema.sh BASE PROGRAMAS SAIDA.sqfs [nivel]: monta o m27-jogos.sqfs (como root ou com fakeroot).
-#   BASE       raiz feita pelo Buildroot, ou o .sqfs de uma versão anterior
+#   BASE       raiz feita pelo Buildroot, ou um .sqfs já pronto do sistema
 #   PROGRAMAS  pasta com o que foi compilado à parte: m27-launcher e, se mudaram, m27-rede, m27-capas, m27-cabo, umtprd,
 #              wpa_supplicant, wpa_cli, rede.html, capas/ (índice), lib/modules/ (módulos do kernel),
 #              rtlwifi/ (firmware do Wi-Fi) e ca-certificates.crt. Com a raiz nova do Buildroot, todos são precisos
 set -euo pipefail; A=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; S=$T/raiz; P=$2
 if [ -d "$1" ]; then cp -a "$1" "$S"; else unsquashfs -n -q -d "$S" "$1" >/dev/null; fi
-# os scripts e ajustes vêm todos do repositório: nada das versões anteriores fica para trás
+# os scripts e ajustes vêm todos do repositório: nada do .sqfs de partida fica para trás
 rm -rf "$S/etc/m27" "$S/usr/share/m27/autoconfig"
 for f in "$S"/usr/sbin/m27-*; do head -c 2 "$f" | grep -q '#!' && rm "$f"; done; rm -f "$S"/usr/sbin/m27-pastas
 (cd "$A/sistema"; find . -type f) | while read -r f; do

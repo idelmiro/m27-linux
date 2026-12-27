@@ -161,7 +161,7 @@ static int caminho(const char *u, char *d, size_t n) {
 	return esc ? 2 : 1;
 }
 static int escondido(const char *dir, const char *n) {   // dir: caminho dentro da pasta dos jogos ("" é a raiz)
-	return n[0] == '.' || (!dir[0] && !strncasecmp(n, "m27-jogos", 9));   // nos cartões antigos o sistema fica junto dos jogos
+	return n[0] == '.' || (!dir[0] && !strncasecmp(n, "m27-jogos", 9));   // um arquivo do sistema junto dos jogos não aparece
 }
 static int permitido(const char *c) { return !(!strchr(c[0] ? c + 1 : c, '/') && !strncasecmp(c, "/m27-jogos", 10)); }
 static int noTopo(const char *c) { return !c[0] || !strchr(c + 1, '/'); }   // a raiz e as pastas dos sistemas não saem do lugar

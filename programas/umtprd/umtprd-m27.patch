@@ -42,7 +42,7 @@
  	return 0;
  }
  
-+// M27: o sistema mora junto dos jogos nos cartões antigos; quem copia jogos pelo PC não deve vê-lo nem apagá-lo.
++// M27: quem copia jogos pelo PC não deve ver nem apagar um arquivo do sistema que esteja junto dos jogos.
 +static int m27_oculto(const char *n)
 +{
 +	size_t t = strlen(n);

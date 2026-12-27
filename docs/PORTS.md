@@ -39,6 +39,3 @@ O processo aparece com o nome `retroarch`, porque é assim que o sistema sabe qu
 - **Botões:** a alavanca direita usa os mesmos fios de Y, B, A e X, e a esquerda é digital. Não há L3 nem R3.
 
 Se não abrir, a causa está em `/run/m27/launcher.log`.
-
-## Vindo da 1.9
-O port do reVC usava um `launcher.env`, chamado por uma linha em `/jogos/.m27/m27.env`. Na 2.0 essa linha não é mais precisa: apague-a, troque `.revc` por `.port` e ponha as variáveis do jogo no `port.env`.

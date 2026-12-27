@@ -25,7 +25,7 @@ sys.argv = ["", T + "/s", T + "/C", os.devnull, T + "/o"]; juntar.main()
 corpo = open(T + "/o/kernel.img", "rb").read()[8:-4]; open(T + "/k", "wb").write(corpo); ruim = 0
 rec = open(T + "/o/recovery.img", "rb").read(); assert rec[0x4000:0x4000 + len(corpo)] == corpo
 for nome, reg, gpio, tem, esp in (("ligou na chave", 0, 1, 0, "CT"), ("ligou com L2 apertado", 0, 0, 0, "CT"), ("reiniciou", 7, 1, 0, "CT"),
-        ("travou", 0x4d323754, 1, 0, "CT"), ("sinal das versoes 1.x", 0x4d323741, 1, 0, "CT"), ("imagem na RAM", 0x4d323752, 1, 1, "RT"), ("sinal da RAM sem imagem", 0x4d323752, 1, 0, "CT")):
+        ("travou", 0x4d323754, 1, 0, "CT"), ("sinal desconhecido", 0x4d323741, 1, 0, "CT"), ("imagem na RAM", 0x4d323752, 1, 1, "RT"), ("sinal da RAM sem imagem", 0x4d323752, 1, 0, "CT")):
     regs = bytearray(0x50000); struct.pack_into("<I", regs, 0x4044, reg); struct.pack_into("<I", regs, 0xa050, gpio); open(T + "/r", "wb").write(regs)
     im = bytearray(0x2000)
     if tem: struct.pack_into("<II", im, 0, 0x4d323752, 4096); im[0x1000:0x1000 + len(ram)] = ram

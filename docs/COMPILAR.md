@@ -2,7 +2,7 @@
 
 Feito no Ubuntu 24.04, com `gcc-arm-linux-gnueabihf`, `g++-arm-linux-gnueabihf`, `cmake`, `squashfs-tools`, `e2fsprogs`, `kmod` e `python3-pil`.
 
-**O que foi repetido na 2.0:** kernel, partida, launcher e a montagem do sistema e da imagem. A raiz do Buildroot e os programas de `programas/` são os binários da 1.9; a receita do Buildroot foi enxugada depois e **não foi rodada de novo do zero**.
+**O que foi compilado a partir deste repositório:** kernel, partida, launcher e a montagem do sistema e da imagem. A raiz do Buildroot e os programas de `programas/` são binários feitos antes; a receita do Buildroot foi enxugada depois e **não foi rodada de novo do zero**.
 
 ## 1. Kernel e partida
 ```
@@ -40,7 +40,7 @@ make -C buildroot-2026.11
 fakeroot bash ferramentas/montar-sistema.sh BASE PROGRAMAS m27-jogos-2.0.sqfs
 python3 ferramentas/montar-imagem.py CARTAO.img saida/ m27-jogos-2.0.sqfs m27-linux-2.0.img
 ```
-`BASE` é `output/target` do Buildroot ou o `.sqfs` de uma versão anterior. `PROGRAMAS` é a pasta com o que foi feito nos passos 1 a 3. De `CARTAO.img` só são lidos os primeiros 8 MB: o carregador Rockchip e a tabela de partições.
+`BASE` é `output/target` do Buildroot ou um `.sqfs` já pronto do sistema. `PROGRAMAS` é a pasta com o que foi feito nos passos 1 a 3. De `CARTAO.img` só são lidos os primeiros 8 MB: o carregador Rockchip e a tabela de partições.
 
 ## 6. Ensaio no QEMU
 `emulador/q.py` abre a imagem do cartão com o ramdisk de verdade e um kernel para a máquina `virt` (`emulador/kernel_defconfig`, sobre o mesmo código). A tela, o som e o carregador do console não são imitados.
