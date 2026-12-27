@@ -16,6 +16,8 @@ Não vêm jogos nem BIOS. Use os seus.
 ## Instalar
 Use um cartão microSD de 4 GB ou mais e um computador com Linux. **Não use o cartão original do console: guarde-o.** A gravação apaga tudo o que houver no cartão.
 
+Baixe da página de versões, para a mesma pasta, `m27-linux-2.0.img.gz`, `gravar.sh` e `SHA256SUMS`.
+
 ```
 lsblk -o NAME,SIZE,TRAN,MODEL
 sudo bash gravar.sh m27-linux-2.0.img.gz /dev/sdX --conferir
@@ -23,12 +25,15 @@ sudo bash gravar.sh m27-linux-2.0.img.gz /dev/sdX
 ```
 Ponha o cartão no console e ligue. Ele pergunta o idioma e cria a área de jogos no espaço que sobra.
 
-**Já tem a versão 1.6 a 1.9?** Com o console ligado no cabo, `bash atualizar.sh PASTA` troca só o sistema. Jogos, saves e ajustes ficam.
+**Já tem a versão 1.6 a 1.9?** Baixe para uma pasta `atualizar.sh`, `kernel.img`, `boot.img`, `recovery.img` e `m27-jogos-2.0.sqfs`. Com o console ligado no cabo e o `adb` instalado, `bash atualizar.sh PASTA` troca a partida e o sistema. Jogos, saves e ajustes ficam. Este caminho foi ensaiado só no computador; tenha a imagem completa à mão.
 
 ## Se algo der errado
 - **"O sistema não foi encontrado no cartão":** o arquivo do sistema falta ou está estragado. Grave a imagem de novo.
 - **Ajuste ruim em `/jogos/.m27`:** depois de três falhas seguidas, o launcher abre sem os ajustes do cartão.
 - **O console não liga com o cartão:** grave o cartão de novo no computador. O cartão original continua funcionando como antes.
+
+## O que foi testado
+No console, com um cartão de 16 GB: instalação do zero, jogos, som, TV, ports, reinício e capas pela internet do celular (só com um Motorola Edge 30 Neo). Envio de jogos por Wi-Fi e capas pelo Wi-Fi foram testados na 1.8 e na 1.9. Não foram testados no console o modo de recuperação, o `atualizar.sh` e "Receber jogos" pela rede do celular; no computador, nenhum teste foi feito com Windows ou Mac.
 
 ## O código
 | Pasta | Conteúdo |
