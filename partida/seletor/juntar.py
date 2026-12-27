@@ -2,7 +2,9 @@
 """juntar.py SELETOR.bin ZIMAGE DTB PASTA: monta o que vai nas partições de partida.
 
   kernel.img     partição kernel (setor 24576): KRNL com o seletor e o Linux
-  boot.img       partição boot (setor 49152): KRNL com um ramdisk vazio; o loader exige um, o Linux não o usa
+  boot.img       partição boot (setor 49152): KRNL com um ramdisk vazio; o loader exige um, o Linux não o usa.
+                 Ele lê 2040 bytes e depois "tamanho - 2040": com menos que isso a conta dá negativa, ele lê o cartão
+                 inteiro por cima da memória e o console não liga. Por isso os zeros até 64 KiB
   recovery.img   partição recovery (setor 81920): o mesmo Linux no formato que o loader abre no modo de recuperação
   linux.bin      zImage + dtb, para abrir pela RAM com o m27atual"""
 import gzip, hashlib, os, struct, sys
@@ -13,6 +15,7 @@ for i in range(256):
     for _ in range(8): c = ((c << 1) ^ 0x04C10DB7 if c & 0x80000000 else c << 1) & 0xFFFFFFFF
     TAB.append(c)
 def krnl(d):
+    if len(d) < 4096: sys.exit(f"{len(d)} bytes: o loader nao abre um KRNL tao pequeno")
     c = 0
     for x in d: c = ((c << 8) & 0xFFFFFFFF) ^ TAB[(c >> 24) ^ x]
     return b"KRNL" + struct.pack("<I", len(d)) + d + struct.pack("<I", c)
@@ -32,7 +35,7 @@ def main():
     nome = b"TRAILER!!!\0"
     vazio = b"070701" + b"".join(b"%08X" % v for v in [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(nome), 0]) + nome
     ram = gzip.compress(al(al(vazio, 4), 512), 9, mtime=0)
-    for n, b, limite in (("kernel.img", krnl(corpo), 12 << 20), ("boot.img", krnl(ram), 16 << 20), ("recovery.img", android(corpo, ram), 28 << 20), ("linux.bin", z + d, 0x1700000)):
+    for n, b, limite in (("kernel.img", krnl(corpo), 12 << 20), ("boot.img", krnl(al(ram, 65536)), 16 << 20), ("recovery.img", android(corpo, ram), 28 << 20), ("linux.bin", z + d, 0x1700000)):
         if len(b) > limite: sys.exit(f"{n} nao cabe: {len(b)} de {limite}")
         open(os.path.join(p, n), "wb").write(b); print(n, len(b), hashlib.sha256(b).hexdigest())
 if __name__ == "__main__": main()

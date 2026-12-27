@@ -20,7 +20,7 @@ A alavanca direita está nos mesmos fios de Y, B, A e X: nenhum programa consegu
 | 64 | carregador Rockchip |
 | 8192 | `parameter`, a tabela de partições |
 | 24576 | `kernel`: seletor, Linux 7.4 com o ramdisk e o device tree |
-| 49152 | `boot`: ramdisk vazio, só para o carregador ter o que ler |
+| 49152 | `boot`: ramdisk vazio, só para o carregador ter o que ler; com menos de 2 KB ele trava antes de ligar qualquer coisa |
 | 81920 | `recovery`: o mesmo Linux, no formato que o carregador espera |
 | 1597440 | sistema (ext4, só leitura), com `m27-jogos.sqfs` |
 | 2646016 | jogos (exFAT), criada na primeira partida |

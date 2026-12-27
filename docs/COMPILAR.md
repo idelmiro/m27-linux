@@ -43,3 +43,5 @@ python3 ferramentas/montar-imagem.py CARTAO.img saida/ m27-jogos-2.0.sqfs m27-li
 
 ## 6. Ensaio no QEMU
 `emulador/q.py` abre a imagem do cartão com o ramdisk de verdade e um kernel para a máquina `virt` (`emulador/kernel_defconfig`, sobre o mesmo código). A tela, o som e o carregador do console não são imitados.
+
+Para o carregador, há `python3 partida/seletor/prova-loader.py m27-linux-2.0.img` (precisa de `pip install unicorn`): ele roda o código do carregador que está na própria imagem e mostra se as três partições de partida são aceitas. **Rode sempre que mudar uma delas**, antes de gravar um cartão.
