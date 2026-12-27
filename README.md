@@ -71,15 +71,38 @@ Os sistemas até o PlayStation são os que melhor rodam. O Nintendo 64 chega per
 | SELECT + volume | brilho da tela |
 
 ## Instalar
-Use um cartão microSD de 4 GB ou mais e um computador com Linux. **Não use o cartão original do console: guarde-o.** A gravação apaga tudo o que houver no cartão.
+Use um cartão microSD de 4 GB ou mais. **Não use o cartão original do console: guarde-o.** A gravação apaga tudo o que houver no cartão.
 
-Baixe da página de versões, para a mesma pasta, `m27-linux-2.0.img.gz`, `gravar.sh` e `SHA256SUMS`.
+Baixe `m27-linux-2.0.img.gz` da [página de versões](https://github.com/idelmiro/m27-linux/releases) e escolha um dos caminhos:
+
+### Pelo celular Android, com o EtchDroid
+Precisa de um leitor de cartão USB ligado direto ao celular. O EtchDroid não grava no leitor interno do aparelho nem por hub.
+
+1. Instale o [EtchDroid](https://play.google.com/store/apps/details?id=eu.depau.etchdroid).
+2. **Descompacte a imagem.** O EtchDroid não abre `.gz`: use um aplicativo como o ZArchiver para obter `m27-linux-2.0.img`, que ocupa cerca de 1,4 GB.
+3. Ponha o cartão no leitor e ligue o leitor ao celular.
+4. No EtchDroid, toque em **Escrever imagem**, escolha o arquivo `.img`, depois o leitor, e confirme.
+5. Espere ele gravar e conferir antes de tirar o leitor.
+
+### Pelo Windows, com o balenaEtcher
+Serve também no macOS e no Linux.
+
+1. Instale o [balenaEtcher](https://etcher.io/).
+2. Ponha o cartão no leitor do computador.
+3. Em **Flash from file**, escolha `m27-linux-2.0.img.gz`. Não precisa descompactar.
+4. Em **Select target**, escolha o cartão e confira o tamanho dele, para não apagar outro disco.
+5. Clique em **Flash!** e espere gravar e conferir. Se o Windows oferecer formatar o cartão, cancele.
+
+### Pelo Linux, com o `gravar.sh`
+Baixe também `gravar.sh` e `SHA256SUMS`, para a mesma pasta. O script confere a imagem, recusa discos que não sejam um cartão em leitor e lê tudo de volta no fim.
 
 ```
 lsblk -o NAME,SIZE,TRAN,MODEL
 sudo bash gravar.sh m27-linux-2.0.img.gz /dev/sdX --conferir
 sudo bash gravar.sh m27-linux-2.0.img.gz /dev/sdX
 ```
+
+### Primeira vez no console
 Ponha o cartão no console e ligue. Ele pergunta o idioma e cria a área de jogos no espaço que sobra.
 
 ## Pôr os jogos
@@ -93,7 +116,7 @@ Não vêm jogos nem BIOS: use os seus. As BIOS vão na pasta `bios`; sem `gba_bi
 - **O console não liga com o cartão:** grave o cartão de novo no computador. O cartão original continua funcionando como antes.
 
 ## O que foi testado
-No console, com um cartão de 16 GB: instalação do zero, jogos, som, TV, ports, reinício e capas pela internet do celular (só com um Motorola Edge 30 Neo). Envio de jogos e capas por Wi-Fi foram testados no console durante o desenvolvimento, não nesta imagem final. Não foram testados no console o modo de recuperação e "Receber jogos" pela rede do celular; no computador, nenhum teste foi feito com Windows ou Mac.
+No console, com um cartão de 16 GB: instalação do zero, jogos, som, TV, ports, reinício e capas pela internet do celular (só com um Motorola Edge 30 Neo). Envio de jogos e capas por Wi-Fi foram testados no console durante o desenvolvimento, não nesta imagem final. Não foram testados no console o modo de recuperação e "Receber jogos" pela rede do celular. A gravação foi testada com o `gravar.sh`; com o EtchDroid e o balenaEtcher, ainda não. A cópia de jogos não foi testada com Windows ou Mac.
 
 ## O código
 | Pasta | Conteúdo |
