@@ -35,3 +35,12 @@ Os textos estão em `licencas/`. O módulo `usb_f_ecm` é compilado do próprio 
 **Emuladores.** Cada núcleo tem a sua licença, no repositório indicado em `buildroot/package`. Snes9x, Genesis Plus GX, PicoDrive, FBNeo e MAME 2003-Plus **não permitem uso comercial**: a imagem não pode ser vendida nem vir em aparelho vendido.
 
 **Capas.** Os nomes e endereços do índice vêm do LaunchBox Games Database. As imagens não estão na distribuição: o console as baixa quando se pede. O LaunchBox não publicou termos para programas de terceiros.
+
+## Telas do README
+As capas e fotos que aparecem em `docs/telas` são de jogos livres, tiradas dos catálogos [gbdev/database](https://github.com/gbdev/database), [gbadev-org/games](https://github.com/gbadev-org/games) e [nesdev-org/homebrew-db](https://github.com/nesdev-org/homebrew-db). A licença é a que o catálogo informa para o jogo:
+
+| Jogo | Licença |
+|---|---|
+| Solar Guard, Galactic Quest, Pizza Palace | GPL-3.0 |
+| Annalog, Thwaite | GPL-3.0 ou posterior |
+| Postie | MIT |
