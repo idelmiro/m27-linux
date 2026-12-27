@@ -38,4 +38,4 @@ O processo aparece com o nome `retroarch`, porque é assim que o sistema sabe qu
 - **Relógio:** o console liga em 1970.
 - **Botões:** a alavanca direita usa os mesmos fios de Y, B, A e X, e a esquerda é digital. Não há L3 nem R3.
 
-Se não abrir, a causa está em `/run/m27/launcher.log`.
+Se não abrir, o que o programa escreveu está em `/tmp/retroarch.log`; o que o launcher viu, em `/run/m27/launcher.log`. O primeiro é refeito a cada jogo aberto.
