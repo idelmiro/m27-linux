@@ -59,7 +59,7 @@ vigiar)
 			if pidof retroarch >/dev/null; then
 				# a TV pode sumir por um instante; depois disso não há onde mostrar o jogo
 				[ $n -ge 3 ] || continue
-				para_console; killall -q retroarch     # ao fim do jogo o menu já abre no console
+				para_console; killall -q m27-guarda     # é ele que pede ao jogo para fechar, uma vez só; ao fim o menu já abre no console
 				continue
 			fi
 			: >$R/trocar-tela; para_console

@@ -1,0 +1,439 @@
+diff -urN a/src/gallium/drivers/lima/lima_bo.h b/src/gallium/drivers/lima/lima_bo.h
+--- a/src/gallium/drivers/lima/lima_bo.h	2026-11-25 11:53:34.000000000 -0300
++++ b/src/gallium/drivers/lima/lima_bo.h	2026-12-27 01:22:52.929836241 -0300
+@@ -46,6 +46,10 @@
+ 
+    void *map;
+    uint32_t va;
++
++   /* m27: where this bo is in the list of the last job that used it */
++   uint32_t job_serial[2];
++   uint32_t job_index[2];
+ };
+ 
+ bool lima_bo_table_init(struct lima_screen *screen);
+diff -urN a/src/gallium/drivers/lima/lima_context.h b/src/gallium/drivers/lima/lima_context.h
+--- a/src/gallium/drivers/lima/lima_context.h	2026-11-25 11:53:34.000000000 -0300
++++ b/src/gallium/drivers/lima/lima_context.h	2026-12-27 01:22:52.929836241 -0300
+@@ -252,6 +252,7 @@
+    uint32_t gp_tile_heap_size;
+    struct lima_bo *plb_gp_stream;
+    struct lima_bo *gp_output;
++   uint32_t gp_output_va;	/* m27 */
+    uint32_t gp_output_varyings_offt;
+    uint32_t gp_output_point_size_offt;
+ 
+diff -urN a/src/gallium/drivers/lima/lima_draw.c b/src/gallium/drivers/lima/lima_draw.c
+--- a/src/gallium/drivers/lima/lima_draw.c	2026-11-25 11:53:34.000000000 -0300
++++ b/src/gallium/drivers/lima/lima_draw.c	2026-12-27 02:14:22.078659885 -0300
+@@ -27,6 +27,7 @@
+ #include "util/u_debug.h"
+ #include "util/u_draw.h"
+ #include "util/half_float.h"
++#include "util/os_time.h"
+ #include "util/u_helpers.h"
+ #include "util/u_inlines.h"
+ #include "util/u_pack_color.h"
+@@ -376,7 +377,7 @@
+ 
+    PLBU_CMD_RSW_VERTEX_ARRAY(
+       lima_ctx_buff_va(ctx, lima_ctx_buff_pp_plb_rsw),
+-      ctx->gp_output->va);
++      ctx->gp_output_va);
+ 
+    /* TODO
+     * - we should set it only for the first draw that enabled the scissor and for
+@@ -403,9 +404,9 @@
+    }
+ 
+    if (info->index_size) {
+-      PLBU_CMD_INDEXED_DEST(ctx->gp_output->va);
++      PLBU_CMD_INDEXED_DEST(ctx->gp_output_va);
+       if (vs->state.point_size_idx != -1)
+-         PLBU_CMD_INDEXED_PT_SIZE(ctx->gp_output->va + ctx->gp_output_point_size_offt);
++         PLBU_CMD_INDEXED_PT_SIZE(ctx->gp_output_va + ctx->gp_output_point_size_offt);
+ 
+       PLBU_CMD_INDICES(ctx->index_res->bo->va + draw->start * info->index_size + ctx->index_offset);
+    }
+@@ -781,7 +782,7 @@
+          state.frag_color_1_register = fs->state.frag_color1_reg;
+ 
+       if (ctx->vs->state.num_varyings) {
+-         state.varyings_address = ctx->gp_output->va +
++         state.varyings_address = ctx->gp_output_va +
+                                   ctx->gp_output_varyings_offt;
+ 
+          uint32_t* varyings[] = {&state.varying_type_0, &state.varying_type_1,
+@@ -995,11 +996,21 @@
+       gp_output_size += 4 * num;
+    }
+ 
+-   /* gp_output can be too large for the suballocator, so create a
+-    * separate bo for it. The bo cache should prevent performance hit.
+-    */
+-   ctx->gp_output = lima_bo_create(screen, gp_output_size, 0);
+-   assert(ctx->gp_output);
++   /* m27: draws share a buffer that belongs to the job. One bo per draw costs a
++    * wait ioctl, a longer list and more work for the kernel at submit. */
++   const unsigned gp_pool_size = 512 * 1024;
++   if (!job->gp_pool || job->gp_pool_used + gp_output_size > job->gp_pool->size) {
++      if (job->gp_pool)
++         lima_bo_unreference(job->gp_pool); /* held by job */
++      job->gp_pool = lima_bo_create(screen, MAX2(gp_output_size, gp_pool_size), 0);
++      assert(job->gp_pool);
++      job->gp_pool_used = 0;
++   }
++   lima_bo_reference(job->gp_pool);
++   ctx->gp_output = job->gp_pool;
++   ctx->gp_output_va = job->gp_pool->va + job->gp_pool_used;
++   job->gp_pool_used += gp_output_size;
++   job->m27_idx += draw->count; job->m27_verts += num; job->m27_vary += gp_output_size;
+    lima_job_add_bo(job, LIMA_PIPE_GP, ctx->gp_output, LIMA_SUBMIT_BO_WRITE);
+    lima_job_add_bo(job, LIMA_PIPE_PP, ctx->gp_output, LIMA_SUBMIT_BO_READ);
+ 
+@@ -1008,15 +1019,15 @@
+ 
+       if (i == vs->state.gl_pos_idx) {
+          /* gl_Position */
+-         varying[n++] = ctx->gp_output->va;
++         varying[n++] = ctx->gp_output_va;
+          varying[n++] = 0x8020;
+       } else if (i == vs->state.point_size_idx) {
+          /* gl_PointSize */
+-         varying[n++] = ctx->gp_output->va + ctx->gp_output_point_size_offt;
++         varying[n++] = ctx->gp_output_va + ctx->gp_output_point_size_offt;
+          varying[n++] = 0x2021;
+       } else {
+          /* Varying */
+-         varying[n++] = ctx->gp_output->va + ctx->gp_output_varyings_offt +
++         varying[n++] = ctx->gp_output_va + ctx->gp_output_varyings_offt +
+                         v->offset;
+          varying[n++] = (vs->state.varying_stride << 11) | (v->components - 1) |
+             (v->component_size == 2 ? 0x0C : 0);
+@@ -1028,6 +1039,7 @@
+       lima_ctx_buff_va(ctx, lima_ctx_buff_gp_varying_info));
+ }
+ 
++int m27_gp, m27_pp;
+ static void
+ lima_draw_vbo_update(struct pipe_context *pctx,
+                      const struct pipe_draw_info *info,
+@@ -1218,6 +1230,30 @@
+    job->draws++;
+    /* Flush job if we hit the limit of draws per job otherwise we may
+     * hit tile heap size limit */
++   static int one = -1;	/* m27: M27_GPU_DESENHO=N: job number N is run one draw at a time and timed */
++   if (one < 0) one = getenv("M27_GPU_DESENHO") ? atoi(getenv("M27_GPU_DESENHO")) : 0;
++   static int64_t start_us;
++   static int frames;
++   if (one && job->key.zsbuf.texture && job->fb.width > 300 && !(one > 1 && frames > 1)) {
++      if (!start_us) start_us = os_time_get();
++      if (os_time_get() - start_us > (int64_t)one * 1000000) {
++         static int n, skip = 1;
++         bool newframe = job->clear.buffers && job->draws == 1;
++         if (skip && newframe) skip = 0;
++         else if (!skip && newframe && n > 50) { frames = 2; }
++         if (!skip && frames < 2) {
++            struct lima_resource *t = ctx->tex_stateobj.num_textures && ctx->tex_stateobj.textures[0] ? lima_resource(ctx->tex_stateobj.textures[0]->texture) : NULL;
++            unsigned resolve = job->resolve, idx = job->m27_idx, vt = job->m27_verts, dr = job->draws;
++            struct pipe_blend_state *bl = &ctx->blend->base;
++            int blend = bl->rt[0].blend_enable, disc = ctx->fs->state.uses_discard, zw = ctx->zsa->base.depth_writemask, fsz = ctx->fs->state.shader_size;
++            lima_do_job(job);
++            fprintf(stderr, "\nDES: %d draws %u idx %u verts %u blend %d discard %d zw %d fs %d tex %dx%d tiled %d fmt %d gp %d pp %d\n", n++, dr, idx, vt, blend, disc, zw, fsz,
++                    t ? t->base.width0 : 0, t ? t->base.height0 : 0, t ? t->tiled : 0, t ? (int)t->base.format : 0, m27_gp, m27_pp);
++            lima_update_job_wb(ctx, resolve);
++            return;
++         }
++      }
++   }
+    if (job->draws > MAX_DRAWS_PER_JOB) {
+       unsigned resolve = job->resolve;
+       lima_do_job(job);
+diff -urN a/src/gallium/drivers/lima/lima_job.c b/src/gallium/drivers/lima/lima_job.c
+--- a/src/gallium/drivers/lima/lima_job.c	2026-11-25 11:53:34.000000000 -0300
++++ b/src/gallium/drivers/lima/lima_job.c	2026-12-27 02:12:41.333486431 -0300
+@@ -31,6 +31,7 @@
+ #include "util/ralloc.h"
+ #include "util/os_time.h"
+ #include "util/hash_table.h"
++#include "util/u_atomic.h"
+ #include "util/format/u_format.h"
+ #include "util/u_upload_mgr.h"
+ #include "util/u_inlines.h"
+@@ -114,6 +115,8 @@
+ 
+    s->fd = lima_screen(ctx->base.screen)->fd;
+    s->ctx = ctx;
++   static uint32_t serial;
++   s->serial = p_atomic_inc_return(&serial);
+ 
+    s->damage_rect.minx = s->damage_rect.miny = 0xffff;
+    s->damage_rect.maxx = s->damage_rect.maxy = 0;
+@@ -164,6 +167,9 @@
+    lima_dump_free(job->dump);
+    job->dump = NULL;
+ 
++   if (job->gp_pool)
++      lima_bo_unreference(job->gp_pool);
++
+    /* TODO: do we need a cache for job? */
+    ralloc_free(job);
+ }
+@@ -218,12 +224,28 @@
+ bool lima_job_add_bo(struct lima_job *job, int pipe,
+                      struct lima_bo *bo, uint32_t flags)
+ {
++   if (bo->job_serial[pipe] == job->serial) {
++      struct drm_lima_gem_submit_bo *gem_bo =
++         util_dynarray_element(job->gem_bos + pipe, struct drm_lima_gem_submit_bo,
++                               bo->job_index[pipe]);
++      if (gem_bo->handle == bo->handle) {
++         gem_bo->flags |= flags;
++         return true;
++      }
++   }
++
++   unsigned index = 0;
+    util_dynarray_foreach(job->gem_bos + pipe, struct drm_lima_gem_submit_bo, gem_bo) {
+       if (bo->handle == gem_bo->handle) {
+          gem_bo->flags |= flags;
++         bo->job_serial[pipe] = job->serial;
++         bo->job_index[pipe] = index;
+          return true;
+       }
++      index++;
+    }
++   bo->job_serial[pipe] = job->serial;
++   bo->job_index[pipe] = index;
+ 
+    struct drm_lima_gem_submit_bo *job_bo =
+       util_dynarray_grow(job->gem_bos + pipe, struct drm_lima_gem_submit_bo, 1);
+@@ -876,6 +898,8 @@
+    #define pp_stack_pp_size 0x400
+ 
+    struct lima_context *ctx = job->ctx;
++   static int m27_time = -1;	/* m27: M27_GPU_TEMPO=1 waits for each half of the GPU and prints how long it took */
++   if (m27_time < 0) m27_time = getenv("M27_GPU_TEMPO") != NULL;
+ 
+    lima_pack_head_plbu_cmd(job);
+    lima_finish_plbu_cmd(&job->plbu_cmd_array);
+@@ -928,7 +952,7 @@
+ 
+    if (job->dump) {
+       if (lima_job_wait(job, LIMA_PIPE_GP, OS_TIMEOUT_INFINITE)) {
+-         if (ctx->gp_output) {
++         if (0 && ctx->gp_output) {
+             float *pos = lima_bo_map(ctx->gp_output);
+             lima_dump_command_stream_print(
+                job->dump, pos, 4 * 4 * 16, true, "gl_pos dump at va %x\n",
+@@ -1014,6 +1038,37 @@
+       }
+    }
+ 
++   if (m27_time) {
++      static struct { int w, h, n, draws; int64_t cpu, gp, pp, idx, verts, vary; } st[8];
++      int64_t t0 = os_time_get();
++      lima_job_wait(job, LIMA_PIPE_GP, OS_TIMEOUT_INFINITE);
++      int64_t t1 = os_time_get();
++      lima_job_wait(job, LIMA_PIPE_PP, OS_TIMEOUT_INFINITE);
++      int64_t t2 = os_time_get();
++      static int64_t last, shown;
++      static int seen;
++      if (++seen > 3000 && seen < 3010)
++         fprintf(stderr, "\nLIMA: job %dx%d draws %d resolve %x clear %x reload %d/%d zs %d damage %d,%d-%d,%d\n", job->fb.width, job->fb.height,
++                 job->draws, job->resolve, job->clear.buffers, lima_fb_cbuf_needs_reload(job), lima_fb_zsbuf_needs_reload(job),
++                 job->key.zsbuf.texture != NULL, job->damage_rect.minx, job->damage_rect.miny, job->damage_rect.maxx, job->damage_rect.maxy);
++      int k = 0;
++      while (k < 7 && st[k].n && (st[k].w != job->fb.width || st[k].h != job->fb.height)) k++;
++      st[k].w = job->fb.width; st[k].h = job->fb.height; st[k].n++; st[k].draws += job->draws; st[k].idx += job->m27_idx; st[k].verts += job->m27_verts; st[k].vary += job->m27_vary;
++      if (last) st[k].cpu += t0 - last;
++      extern int m27_gp, m27_pp; m27_gp = t1 - t0; m27_pp = t2 - t1;
++      st[k].gp += t1 - t0; st[k].pp += t2 - t1;
++      last = t2;
++      if (t2 - shown > 5000000) {
++         for (k = 0; k < 8; k++)
++            if (st[k].n)
++               fprintf(stderr, "\nLIMA: %dx%d: %d jobs, %d draws, cpu %.1f ms, gp %.1f ms, pp %.1f ms each, %lld indices, %lld vertices, %lld KB varyings\n", st[k].w, st[k].h, st[k].n,
++                       st[k].draws / st[k].n, st[k].cpu / 1000.0 / st[k].n, st[k].gp / 1000.0 / st[k].n, st[k].pp / 1000.0 / st[k].n,
++                       (long long)st[k].idx / st[k].n, (long long)st[k].verts / st[k].n, (long long)st[k].vary / 1024 / st[k].n);
++         memset(st, 0, sizeof(st));
++         shown = t2;
++      }
++   }
++
+    ctx->plb_index = (ctx->plb_index + 1) % lima_ctx_num_plb;
+ 
+    /* Set reload flags for next draw. It'll be unset if buffer is cleared */
+diff -urN a/src/gallium/drivers/lima/lima_job.h b/src/gallium/drivers/lima/lima_job.h
+--- a/src/gallium/drivers/lima/lima_job.h	2026-11-25 11:53:34.000000000 -0300
++++ b/src/gallium/drivers/lima/lima_job.h	2026-12-27 02:01:33.261849191 -0300
+@@ -67,6 +67,12 @@
+    int fd;
+    struct lima_context *ctx;
+ 
++   /* m27: one large buffer for the vertex shader output of many draws */
++   struct lima_bo *gp_pool;
++   unsigned gp_pool_used;
++   uint32_t serial;
++   unsigned m27_idx, m27_verts, m27_vary;
++
+    struct util_dynarray gem_bos[2];
+    struct util_dynarray bos[2];
+ 
+diff -urN a/src/gallium/drivers/lima/lima_resource.c b/src/gallium/drivers/lima/lima_resource.c
+--- a/src/gallium/drivers/lima/lima_resource.c	2026-11-25 11:53:34.000000000 -0300
++++ b/src/gallium/drivers/lima/lima_resource.c	2026-12-27 03:45:27.031163781 -0300
+@@ -306,6 +306,8 @@
+ 
+    FREE(res->damage.region);
+ 
++   if (res->index_cache)
++      free(res->index_cache->big);
+    FREE(res->index_cache);
+ 
+    FREE(res);
+@@ -619,7 +621,9 @@
+    if (!lima_bo_map(bo))
+       return NULL;
+ 
+-   trans = slab_zalloc(&ctx->transfer_pool);
++   /* m27: glthread maps from the thread of the program */
++   trans = usage & PIPE_MAP_THREAD_SAFE ? CALLOC_STRUCT(lima_transfer) :
++                                          slab_zalloc(&ctx->transfer_pool);
+    if (!trans)
+       return NULL;
+ 
+@@ -777,14 +781,19 @@
+    u_box_2d(0, 0, ptrans->box.width, ptrans->box.height, &box);
+    lima_transfer_flush_region(pctx, ptrans, &box);
+    free(trans->staging);
+-   if (ptrans->usage & PIPE_MAP_WRITE) {
++   /* glthread never writes the same place twice, and this list is not locked */
++   if ((ptrans->usage & PIPE_MAP_WRITE) && !(ptrans->usage & PIPE_MAP_THREAD_SAFE)) {
+       pan_minmax_cache_invalidate(res->index_cache,
+                                   util_format_get_blocksize(res->base.format),
+                                   ptrans->box.x, ptrans->box.width);
+    }
+ 
++   bool own = ptrans->usage & PIPE_MAP_THREAD_SAFE;
+    pipe_resource_reference(&ptrans->resource, NULL);
+-   slab_free(&ctx->transfer_pool, trans);
++   if (own)
++      FREE(trans);
++   else
++      slab_free(&ctx->transfer_pool, trans);
+ }
+ 
+ static void
+diff -urN a/src/gallium/drivers/lima/lima_screen.c b/src/gallium/drivers/lima/lima_screen.c
+--- a/src/gallium/drivers/lima/lima_screen.c	2026-11-25 11:53:34.000000000 -0300
++++ b/src/gallium/drivers/lima/lima_screen.c	2026-12-27 01:23:14.822122767 -0300
+@@ -145,6 +145,10 @@
+ 
+    u_init_pipe_screen_caps(screen, 1);
+ 
++   /* m27: allows mesa_glthread=true */
++   caps->map_unsynchronized_thread_safe = true;
++   caps->allow_mapped_buffers_during_execution = true;
++
+    caps->npot_textures = true;
+    caps->blend_equation_separate = true;
+    caps->uma = true;
+diff -urN a/src/panfrost/shared/pan_minmax_cache.c b/src/panfrost/shared/pan_minmax_cache.c
+--- a/src/panfrost/shared/pan_minmax_cache.c	2026-11-25 11:53:34.000000000 -0300
++++ b/src/panfrost/shared/pan_minmax_cache.c	2026-12-27 03:45:27.031163781 -0300
+@@ -17,6 +17,7 @@
+  * by index.
+  */
+ 
++#include <stdlib.h>
+ #include "pan_minmax_cache.h"
+ #include "util/macros.h"
+ 
+@@ -61,6 +62,12 @@
+    return ht_key;
+ }
+ 
++static inline unsigned
++pan_minmax_slot(uint64_t key)
++{
++   return ((uint32_t)key * 2654435761u ^ (uint32_t)(key >> 32) * 40503u) >> 7 & (PAN_MINMAX_BIG - 1);
++}
++
+ bool
+ pan_minmax_cache_get(struct pan_minmax_cache *cache, unsigned index_size,
+                      unsigned start, unsigned count, unsigned *min_index,
+@@ -73,6 +80,15 @@
+       return false;
+ 
+ 
++   if (cache->big) {
++      struct pan_minmax_entry *e = &cache->big[pan_minmax_slot(ht_key)];
++      if (e->key != ht_key)
++         return false;
++      *min_index = e->value & 0xffffffff;
++      *max_index = e->value >> 32;
++      return true;
++   }
++
+    for (unsigned i = 0; i < cache->size; ++i) {
+       if (cache->keys[i] == ht_key) {
+          uint64_t hit = cache->values[i];
+@@ -99,6 +115,23 @@
+    if (!ht_key)
+       return;
+ 
++   if (!cache->big && cache->size == PANFROST_MINMAX_SIZE) {
++      cache->big = calloc(PAN_MINMAX_BIG, sizeof(*cache->big));
++      for (unsigned i = 0; cache->big && i < cache->size; i++) {
++         struct pan_minmax_entry *e = &cache->big[pan_minmax_slot(cache->keys[i])];
++         e->key = cache->keys[i];
++         e->value = cache->values[i];
++      }
++      if (cache->big)
++         cache->size = cache->index = 0;
++   }
++   if (cache->big) {
++      struct pan_minmax_entry *e = &cache->big[pan_minmax_slot(ht_key)];
++      e->key = ht_key;
++      e->value = value;
++      return;
++   }
++
+    if (cache->size == PANFROST_MINMAX_SIZE) {
+       index = cache->index++;
+       cache->index = cache->index % PANFROST_MINMAX_SIZE;
+@@ -129,6 +162,17 @@
+    size *= index_size;
+    unsigned valid_count = 0;
+ 
++   for (unsigned i = 0; cache->big && i < PAN_MINMAX_BIG; i++) {
++      uint64_t key = cache->big[i].key;
++      if (!key)
++         continue;
++      uint32_t shift = key >> 62;
++      size_t count = ((key >> 32) & 0x3fffffff) << shift;
++      size_t start = (key & 0xffffffff) << shift;
++      if (MAX2(offset, start) < MIN2(offset + size, start + count))
++         cache->big[i].key = 0;
++   }
++
+    for (unsigned i = 0; i < cache->size; ++i) {
+       uint64_t key = cache->keys[i];
+ 
+diff -urN a/src/panfrost/shared/pan_minmax_cache.h b/src/panfrost/shared/pan_minmax_cache.h
+--- a/src/panfrost/shared/pan_minmax_cache.h	2026-11-25 11:53:34.000000000 -0300
++++ b/src/panfrost/shared/pan_minmax_cache.h	2026-12-27 03:45:27.031163781 -0300
+@@ -12,7 +12,12 @@
+ 
+ #define PANFROST_MINMAX_SIZE 64
+ 
++#define PAN_MINMAX_BIG 4096
+ struct pan_minmax_cache {
++   /* m27: direct-mapped table, made when the small list is full: hundreds of
++    * meshes share one index buffer */
++   struct pan_minmax_entry { uint64_t key, value; } *big;
++
+    uint64_t keys[PANFROST_MINMAX_SIZE];
+    uint64_t values[PANFROST_MINMAX_SIZE];
+    unsigned size;

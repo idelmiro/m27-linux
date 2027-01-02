@@ -25,7 +25,7 @@
 #include <unordered_map>
 
 #ifndef VERSAO
-#define VERSAO "0.15.1-linux19"
+#define VERSAO "0.15.1-linux20"
 #endif
 
 S fmt(const char* f, ...) {
@@ -48,6 +48,8 @@ int64_t agora() {
 // ------------------------------------------------------------------ arquivos
 
 static bool existe(const S& p) { struct stat s; return !stat(p.c_str(), &s) && S_ISREG(s.st_mode); }
+// 1 = há, 0 = não há, -1 = o cartão não respondeu: quem decide apagar ou sobrescrever não pode tratar um erro como "não há".
+static int ha(const S& p) { struct stat s; return !stat(p.c_str(), &s) ? 1 : errno == ENOENT ? 0 : -1; }
 static bool ehPasta(const S& p) { struct stat s; return !stat(p.c_str(), &s) && S_ISDIR(s.st_mode); }
 
 static std::vector<S> lerLinhas(const S& arq) {
@@ -65,9 +67,45 @@ static std::vector<S> lerLinhas(const S& arq) {
     fclose(f);
     return o;
 }
+// 1 = lido até o fim, 0 = não existe, -1 = o cartão falhou. Um arquivo lido pela metade não pode passar por completo.
+static int lerTudo(const S& arq, std::vector<S>& o) {
+    o.clear();
+    int f = open(arq.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0) return errno == ENOENT ? 0 : -1;
+    struct stat st;
+    S t;
+    char b[4096];
+    ssize_t n = fstat(f, &st) ? -1 : 1;
+    while (n > 0) {
+        n = read(f, b, sizeof b);
+        if (n < 0 && errno == EINTR) { n = 1; continue; }
+        if (n > 0) t.append(b, n);
+    }
+    close(f);
+    if (n < 0 || (int64_t)t.size() < (int64_t)st.st_size) return -1;
+    for (size_t i = 0; i < t.size();) {
+        size_t j = t.find('\n', i);
+        if (j == S::npos) j = t.size();
+        o.push_back(t.substr(i, j - i));
+        if (!o.back().empty() && o.back().back() == '\r') o.back().pop_back();
+        i = j + 1;
+    }
+    return 1;
+}
 S lerLinha(const S& arq) { auto l = lerLinhas(arq); return l.empty() ? "" : l[0]; }
 
-// Escreve num arquivo novo e troca pelo antigo: uma queda de energia não deixa pela metade.
+static S paiDe(const S& p) { size_t i = p.rfind('/'); return i == S::npos ? "" : p.substr(0, i); }
+static bool firmar(const S& p, int como) {
+    int fd = open(p.c_str(), como | O_CLOEXEC);
+    if (fd < 0) return false;
+    bool ok = !fsync(fd);
+    close(fd);
+    return ok;
+}
+// No exFAT, trocar o nome ou apagar só vai para o cartão quando a pasta é gravada.
+static bool firmarPasta(const S& arq) { return firmar(paiDe(arq), O_RDONLY | O_DIRECTORY); }
+
+// Escreve num arquivo novo e troca pelo antigo: uma queda de energia não deixa pela metade, e ao voltar daqui já vale o novo.
 static bool gravar(const S& arq, const S& txt) {
     S novo = arq + ".novo";
     int fd = open(novo.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
@@ -82,8 +120,8 @@ static bool gravar(const S& arq, const S& txt) {
     bool ok = k == txt.size() && !fsync(fd);
     close(fd);
     if (ok) ok = !rename(novo.c_str(), arq.c_str());
-    if (!ok) unlink(novo.c_str());
-    return ok;
+    if (!ok) { unlink(novo.c_str()); return false; }
+    return firmarPasta(arq);
 }
 static bool escreverDireto(const S& arq, const S& v) {
     int fd = open(arq.c_str(), O_WRONLY | O_CLOEXEC);
@@ -94,7 +132,8 @@ static bool escreverDireto(const S& arq, const S& v) {
 }
 static S juntar(const std::vector<S>& l) { S o; for (auto& x : l) o += x + "\n"; return o; }
 
-static bool copiar(const S& de, const S& para) {
+// Com data, a cópia já nasce com ela: em nenhum momento parece um save novo.
+static bool copiar(const S& de, const S& para, const timespec* data = nullptr) {
     int a = open(de.c_str(), O_RDONLY | O_CLOEXEC);
     if (a < 0) return false;
     S novo = para + ".novo";
@@ -105,10 +144,12 @@ static bool copiar(const S& de, const S& para) {
     while (ok && (n = read(a, buf, sizeof buf)) > 0) ok = write(b, buf, n) == n;
     if (n < 0) ok = false;
     close(a);
+    if (ok && data) ok = !futimens(b, data);
+    if (ok) ok = !fsync(b);
     if (b >= 0) close(b);
     if (ok) ok = !rename(novo.c_str(), para.c_str());
-    if (!ok) unlink(novo.c_str());
-    return ok;
+    if (!ok) { unlink(novo.c_str()); return false; }
+    return firmarPasta(para);
 }
 
 struct Item { S nome; bool pasta; };
@@ -241,17 +282,26 @@ static std::vector<S> partir(const S& s, char d) {
     }
 }
 
+struct Excecao { S pasta, nome; bool exp; };  // jogo que não segue o sistema dele
+static std::vector<Excecao> excecoes;
+
 void sistemasLer() {
     sistemas.clear();
+    excecoes.clear();
     for (auto& l : lerLinhas(L.conf + "/sistemas.conf")) {
         if (l.empty() || l[0] == '#') continue;
-        auto c = partir(l, '|');  // pasta|sigla|nome|cor|núcleo|extensões
+        auto c = partir(l, '|');  // pasta|sigla|nome|cor|núcleo|extensões|classificação
+        if (l[0] == '=') {  // =pasta|nome do jogo|classificação
+            if (c.size() >= 3) excecoes.push_back({c[0].substr(1), c[1], c[2] == "experimental"});
+            continue;
+        }
         if (c.size() < 6) continue;
         Sistema s;
         s.pasta = c[0]; s.nome = c[2]; s.nucleo = c[4]; s.icone = maiusc(c[0]);
         for (auto& e : partir(c[5], ',')) s.exts.insert(minusc(e));
         s.port = s.nucleo == "port";  // programa do console, sem RetroArch: quem abre é o m27-port, e não há saves nem capas pela internet
         s.semAuto = s.port;
+        s.experimental = c.size() > 6 && c[6] == "experimental";
         for (auto& k : lerLinhas(L.conf + "/nucleos/" + s.nucleo + ".cfg"))
             if (k.compare(0, 19, "savestate_auto_save") == 0 && k.find("false") != S::npos) s.semAuto = true;
         bool repetida = false;  // uma pasta escrita duas vezes mostraria cada jogo duas vezes: vale a primeira
@@ -262,8 +312,89 @@ void sistemasLer() {
 
 static S semExt(const S& n) { size_t i = n.rfind('.'); return i == S::npos || i == 0 ? n : n.substr(0, i); }
 static S arqDe(const S& p) { size_t i = p.rfind('/'); return i == S::npos ? p : p.substr(i + 1); }
-static S paiDe(const S& p) { size_t i = p.rfind('/'); return i == S::npos ? "" : p.substr(0, i); }
 S nomeBase(const S& a) { return semExt(arqDe(a)); }
+
+// ------------------------------------------------------------------ classificação
+
+// .m27/classificacao: escolhas<TAB>caminho completo, do jogo ou da pasta do sistema. As escolhas são compativel ou experimental e,
+// à parte, oculto ou visivel. Só entra o que difere do padrão.
+struct Classe { int exp = -1, oculto = -1; };  // -1 = segue o padrão
+static std::map<S, Classe> classes;
+static bool classesLidas = false;
+static S classesArq() { return L.dados + "/classificacao"; }
+static bool classesLer() {
+    std::vector<S> l;
+    classesLidas = lerTudo(classesArq(), l) >= 0;
+    if (!classesLidas) { fprintf(stderr, "m27-launcher: classificacao nao foi lida: %s\n", strerror(errno)); return false; }  // vale a de antes
+    classes.clear();
+    for (auto& x : l) {
+        size_t i = x.find('\t');
+        if (i == S::npos || x[0] == '#') continue;
+        Classe c;
+        for (auto& p : partir(x.substr(0, i), ',')) {
+            if (p == "experimental" || p == "compativel") c.exp = p == "experimental";
+            else if (p == "oculto" || p == "visivel") c.oculto = p == "oculto";
+        }
+        classes[x.substr(i + 1)] = c;
+    }
+    return true;
+}
+static bool classesGravar(const std::map<S, Classe>& m) {
+    S o = "# Escolhas do jogador: compativel ou experimental, oculto ou visivel, e o caminho completo.\n";
+    for (auto& e : m) {
+        const Classe& c = e.second;
+        if (c.exp < 0 && c.oculto < 0) continue;
+        o += S(c.exp < 0 ? "" : c.exp ? "experimental" : "compativel") + (c.exp >= 0 && c.oculto >= 0 ? "," : "") + (c.oculto < 0 ? "" : c.oculto ? "oculto" : "visivel") + "\t" + e.first + "\n";
+    }
+    if (!gravar(classesArq(), o)) return false;
+    classes = m;
+    return true;
+}
+// Regravar sem ter lido tudo apagaria as outras escolhas.
+static bool classePodeMudar() { return classesLidas || classesLer(); }
+static S pastaDe(int sis) { return L.jogos + "/" + sistemas[sis].pasta; }
+static Classe classeDe(const S& c) { auto i = classes.find(c); return i == classes.end() ? Classe() : i->second; }
+// "Mario Kart 64" vale para "Mario Kart 64.n64" e "Mario Kart 64 (USA).z64", mas não para "Mario Kart 64 - Outro".
+static bool mesmoNome(const S& arq, const S& nome) {
+    return !strncasecmp(arq.c_str(), nome.c_str(), nome.size()) && (arq.size() == nome.size() || !arq.compare(nome.size(), 2, " (") || !arq.compare(nome.size(), 2, " ["));
+}
+static bool expPadrao(const Jogo& g) {
+    for (auto& e : excecoes) if (e.pasta == sistemas[g.sis].pasta && mesmoNome(nomeBase(g.caminho), e.nome)) return e.exp;
+    return experimental(g.sis);
+}
+bool mostrarOcultos() { return prefInt("ocultos", 0); }
+bool experimental(int sis) { const int e = classeDe(pastaDe(sis)).exp; return e < 0 ? sistemas[sis].experimental : e; }
+bool experimental(const Jogo& g) { const int e = classeDe(g.caminho).exp; return e < 0 ? expPadrao(g) : e; }
+bool oculto(int sis) { return classeDe(pastaDe(sis)).oculto == 1; }
+bool oculto(const Jogo& g) { const int o = classeDe(g.caminho).oculto; return o < 0 ? oculto(g.sis) : o; }
+bool visivel(const Jogo& g) { return mostrarOcultos() || !oculto(g); }
+bool classificar(int sis, bool exp) {
+    if (!classePodeMudar()) return false;
+    auto m = classes;
+    m[pastaDe(sis)].exp = exp == sistemas[sis].experimental ? -1 : exp;
+    return classesGravar(m);
+}
+bool classificar(const Jogo& g, bool exp) {
+    if (!classePodeMudar()) return false;
+    auto m = classes;
+    m[g.caminho].exp = exp == expPadrao(g) ? -1 : exp;
+    return classesGravar(m);
+}
+bool ocultar(int sis, bool sim) {
+    if (!classePodeMudar()) return false;
+    auto m = classes;
+    const S p = pastaDe(sis);
+    m[p].oculto = sim ? 1 : -1;
+    // Vale a última escolha: um jogo posto à vista antes não segura na tela o sistema que agora se oculta.
+    if (sim) for (auto& e : m) if (e.second.oculto == 0 && !e.first.compare(0, p.size() + 1, p + "/")) e.second.oculto = -1;
+    return classesGravar(m);
+}
+bool ocultar(const Jogo& g, bool sim) {
+    if (!classePodeMudar()) return false;
+    auto m = classes;
+    m[g.caminho].oculto = sim == oculto(g.sis) ? -1 : sim;
+    return classesGravar(m);
+}
 
 static void varrerPasta(const S& dir, int sis, int fundo) {
     static const std::set<S> PULA = {"imagens", "fundos"};
@@ -302,6 +433,7 @@ void varrer() {
     });
     for (size_t i = 0; i < jogos.size(); i++) porCaminho[jogos[i].caminho] = (int)i;
     savesEsquecer();
+    classesLer();
     colecoesLer();
 }
 Jogo jogoDe(const S& c) { auto i = porCaminho.find(c); return i == porCaminho.end() ? Jogo() : jogos[i->second]; }
@@ -455,16 +587,25 @@ bool emAlguma(const Jogo& g) { return uniao.count(chaveDe(g)) > 0; }
 std::vector<Jogo> jogosDaColecao(const Colecao& c) {
     std::vector<Jogo> o;
     std::map<S, std::vector<int>> idx;
-    for (size_t i = 0; i < jogos.size(); i++) { S k = chaveDe(jogos[i]); if (c.chaves.count(k)) idx[k].push_back((int)i); }
+    for (size_t i = 0; i < jogos.size(); i++) { S k = chaveDe(jogos[i]); if (c.chaves.count(k) && visivel(jogos[i])) idx[k].push_back((int)i); }
     for (auto& l : c.linhas) for (int i : idx[chaveLinha(l)]) o.push_back(jogos[i]);
     for (auto& h : c.cab) if (minusc(h).find("ordem: lista") != S::npos) return o;
     std::sort(o.begin(), o.end(), [](const Jogo& a, const Jogo& b) { return cmpNome(a.nome, b.nome) < 0; });
     return o;
 }
 
+int colecaoContar(const Colecao& c) {
+    if (mostrarOcultos()) return (int)c.chaves.size();
+    std::set<S> some, fica;
+    for (auto& g : jogos) { S k = chaveDe(g); if (c.chaves.count(k)) (oculto(g) ? some : fica).insert(k); }
+    int n = (int)c.chaves.size();
+    for (auto& k : some) n -= !fica.count(k);
+    return n;
+}
+
 std::vector<Entrada> listarSistemas(bool so) {
     std::vector<int> n(sistemas.size());
-    for (auto& g : jogos) if (!so || emAlguma(g)) n[g.sis]++;
+    for (auto& g : jogos) if ((!so || emAlguma(g)) && visivel(g)) n[g.sis]++;
     std::vector<Entrada> o;
     for (size_t i = 0; i < n.size(); i++) if (n[i]) o.push_back({(int)i, n[i]});
     std::sort(o.begin(), o.end(), [](const Entrada& a, const Entrada& b) { return cmpNome(sistemas[a.sis].nome, sistemas[b.sis].nome) < 0; });
@@ -472,7 +613,7 @@ std::vector<Entrada> listarSistemas(bool so) {
 }
 std::vector<Jogo> listarJogos(int sis, bool so) {
     std::vector<Jogo> o;
-    for (auto& g : jogos) if (g.sis == sis && (!so || emAlguma(g))) o.push_back(g);
+    for (auto& g : jogos) if (g.sis == sis && (!so || emAlguma(g)) && visivel(g)) o.push_back(g);
     return o;
 }
 
@@ -563,44 +704,66 @@ S saveFoto(const Jogo& g, int n) { return saveArq(g, n) + ".png"; }
 // O console não tem relógio com bateria, então a data dos arquivos não diz qual save é o mais novo. Este arquivo diz:
 // para cada jogo, qual era o maior espaço quando o save automático foi gravado. Espaço maior que esse veio depois,
 // por exemplo quando se salva com SELECT + R1 e se desliga na chave sem sair do jogo.
+const char* const SEM_ORDEM_TXT = "O cartão não deixou ler a ordem dos saves. Nada mudou. Tente de novo.";
 static std::map<S, int> marcas;
 static bool marcasLidas = false;
-static void marcasLer() {
-    if (marcasLidas) return;
-    marcasLidas = true;
-    for (auto& l : lerLinhas(L.dados + "/saves-ordem")) { size_t i = l.find('\t'); if (i != S::npos) marcas[l.substr(i + 1)] = atoi(l.c_str()); }
+// false = o arquivo existe e o cartão não o entregou inteiro. Sem ele não se sabe qual save é o mais novo, e regravá-lo
+// perderia as linhas dos outros jogos. Cada abertura tenta de novo; a tela, que pergunta a cada quadro, só a cada 2 s.
+static bool marcasLer(bool ja = true) {
+    static int64_t vez = -1;
+    if (marcasLidas) return true;
+    if (!ja && vez >= 0 && agora() - vez < 2000) return false;
+    vez = agora();
+    std::vector<S> l;
+    if (lerTudo(L.dados + "/saves-ordem", l) < 0) { fprintf(stderr, "m27-launcher: saves-ordem nao foi lido: %s\n", strerror(errno)); return false; }
+    for (auto& x : l) { size_t i = x.find('\t'); if (i != S::npos) marcas[x.substr(i + 1)] = atoi(x.c_str()); }
+    return marcasLidas = true;
 }
+bool saveOrdemLer() { return marcasLer(); }
 static int maiorEspaco(const Jogo& g) { const Saves& s = saves(g); return s.n.empty() ? -1 : s.n[0]; }
-static void marcar(const Jogo& g, int n) {
-    marcasLer();
+static bool marcar(const Jogo& g, int n) {
+    if (!marcasLer()) return false;
     auto it = marcas.find(g.caminho);
-    if (it != marcas.end() && it->second == n) return;
+    if (it != marcas.end() && it->second == n) return true;
+    auto antes = marcas;
     marcas[g.caminho] = n;
     S o;
     for (auto& m : marcas) o += std::to_string(m.second) + "\t" + m.first + "\n";
-    gravar(L.dados + "/saves-ordem", o);
+    if (gravar(L.dados + "/saves-ordem", o)) return true;
+    marcas = antes;  // a próxima tentativa grava de novo
+    return false;
 }
 int saveUltimo(const Jogo& g) {
     const Saves& s = saves(g);
     if (!s.autom) return s.n.empty() ? SEM_SAVE : s.n[0];
-    marcasLer();
+    if (s.n.empty()) return AUTO;
+    if (!marcasLer(false)) return SEM_ORDEM;
     auto it = marcas.find(g.caminho);
     return it != marcas.end() && !s.n.empty() && s.n[0] > it->second ? s.n[0] : AUTO;
 }
 S saveUltimaFoto(const Jogo& g) {
     const Saves& s = saves(g);
     int u = saveUltimo(g);
-    if (u != SEM_SAVE && existe(saveFoto(g, u))) return saveFoto(g, u);
+    if (u >= AUTO && existe(saveFoto(g, u))) return saveFoto(g, u);
     if (s.autom && existe(saveFoto(g, AUTO))) return saveFoto(g, AUTO);
     for (int n : s.n) if (existe(saveFoto(g, n))) return saveFoto(g, n);
     return "";
 }
+std::vector<int> saveLista(const Jogo& g) {
+    const Saves& s = saves(g);
+    std::vector<int> o = s.n;
+    if (!s.autom) return o;
+    size_t i = 0;  // sem a ordem dos saves, o automático fica na frente, mas nenhum é chamado de último
+    if (!o.empty() && marcasLer(false)) { auto m = marcas.find(g.caminho); if (m != marcas.end()) while (i < o.size() && o[i] > m->second) i++; }
+    o.insert(o.begin() + i, AUTO);
+    return o;
+}
 bool saveApagar(const Jogo& g, int n) {
+    if (!marcasLer()) return false;  // sem poder baixar a marca, o próximo save com este número não contaria como novo
     bool ok = !unlink(saveArq(g, n).c_str());
     unlink(saveFoto(g, n).c_str());
     savesEsquecer();
     // o próximo save pode repetir o número apagado; a marca desce junto para ele contar como novo
-    marcasLer();
     auto it = marcas.find(g.caminho);
     if (it != marcas.end() && it->second > maiorEspaco(g)) marcar(g, maiorEspaco(g));
     return ok;
@@ -608,8 +771,7 @@ bool saveApagar(const Jogo& g, int n) {
 std::vector<Jogo> jogosComSave() {
     std::vector<Jogo> o;
     std::set<S> ja;
-    for (auto& g : historico) if (!saves(g).n.empty() && ja.insert(g.caminho).second) o.push_back(g);
-    for (auto& g : jogos) if (!saves(g).n.empty() && ja.insert(g.caminho).second) o.push_back(g);
+    for (auto* l : {&historico, &jogos}) for (auto& g : *l) if ((saves(g).autom || !saves(g).n.empty()) && visivel(g) && ja.insert(g.caminho).second) o.push_back(g);
     return o;
 }
 
@@ -633,52 +795,261 @@ S fundoArq(const Jogo& g) { return acharImagem(g, {"fundos"}); }
 
 // ------------------------------------------------------------------ abrir um jogo
 
-static int64_t gravadoEm(const S& p) { struct stat s; return stat(p.c_str(), &s) ? 0 : s.st_mtim.tv_sec * 1000000000LL + s.st_mtim.tv_nsec + 1; }
 // O console não tem relógio, e o exFAT não guarda datas antes de 1980: todo arquivo ficaria com a mesma. Uma data que o
 // console nunca usa (2000) antes de abrir o jogo mostra depois se o RetroArch regravou o arquivo.
-static void marcarData(const S& p) { timespec t[2] = {{946728000, 0}, {946728000, 0}}; utimensat(AT_FDCWD, p.c_str(), t, 0); }
-static void mudarNome(const S& de, const S& para) { rename(de.c_str(), para.c_str()); rename((de + ".png").c_str(), (para + ".png").c_str()); }
-static void apagarPar(const S& p) { unlink(p.c_str()); unlink((p + ".png").c_str()); }
-static S diario() { return L.dados + "/save-aberto"; }  // existe só enquanto o automático é a cópia de um espaço
-static void autoDevolver(const S& au) {
-    apagarPar(au);
-    mudarNome(au + ".anterior", au);
-    unlink(diario().c_str());
+static const timespec MARCA[2] = {{946728000, 0}, {946728000, 0}};
+static int regravado(const S& p) {  // 1 = sim, 0 = não, -1 = o cartão não respondeu
+    struct stat s;
+    if (stat(p.c_str(), &s)) return -1;
+    return std::llabs((long long)s.st_mtim.tv_sec - MARCA[1].tv_sec) > 2 * 86400;
 }
-void savesRecuperar() {
-    auto l = lerLinhas(diario());
-    if (l.size() < 2) return;
-    S au = l[0];
-    if (l[1] == "1" && !existe(au + ".anterior")) { unlink(diario().c_str()); return; }  // parou antes da troca: nada mudou
-    if (au.size() > 5 && au.compare(0, L.estados.size() + 1, L.estados + "/") == 0 && au.compare(au.size() - 5, 5, ".auto") == 0) autoDevolver(au);
+// O save manda; a foto é opcional, e a falha dela não conta.
+static bool mudarNome(const S& de, const S& para) {
+    if (rename(de.c_str(), para.c_str())) { fprintf(stderr, "m27-launcher: %s nao mudou de nome: %s\n", de.c_str(), strerror(errno)); return false; }
+    if (rename((de + ".png").c_str(), (para + ".png").c_str())) unlink((para + ".png").c_str());  // foto de outro save não serve
+    return true;
+}
+static bool apagarPar(const S& p) {
+    if (unlink(p.c_str()) && errno != ENOENT) return false;
+    unlink((p + ".png").c_str());
+    return true;
+}
+
+// Data nova não prova que o save está completo: o RetroArch pode ter parado no meio, ou o cartão ter enchido.
+// Com compressão, o arquivo é "#RZIPv", tamanho do bloco e total, e cada bloco é um tamanho e um trecho zlib. Sem ela, é
+// "RASTATE" e blocos com nome e tamanho, até "END ".
+// ESTRAGADO só quando o conteúdo foi lido e não fecha. Se a leitura falhou, não se sabe: o save pode estar bom.
+SaveEstado saveInteiro(const S& arq, bool fundo) {
+    FILE* f = fopen(arq.c_str(), "r");
+    if (!f) return NAO_LIDO;
+    if (fundo) posix_fadvise(fileno(f), 0, 0, POSIX_FADV_DONTNEED);  // lê do cartão, e não o que ficou na memória
+    struct stat st;
+    unsigned char c[20];
+    auto u32 = [](const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; };
+    bool ok = false, erro = fstat(fileno(f), &st) != 0;
+    const int64_t tam = erro ? 0 : st.st_size;
+    auto le = [&](void* p, size_t n) {
+        if (fread(p, 1, n, f) == n) return true;
+        if (ferror(f) || ftello(f) < tam) erro = true;  // parou antes do fim do arquivo
+        return false;
+    };
+    auto pula = [&](int64_t ate) { if (!fseeko(f, ate, SEEK_SET)) return true; erro = true; return false; };
+    if (!erro && le(c, 8)) {
+        int64_t pos = 8;
+        if (!memcmp(c, "#RZIPv\x01#", 8)) {
+            ok = le(c, 12);
+            const uint32_t bloco = ok ? u32(c) : 0;
+            uint64_t falta = ok ? u32(c + 4) | (uint64_t)u32(c + 8) << 32 : 0;
+            pos = 20;
+            ok = bloco && bloco <= 16u << 20 && falta;
+            std::vector<char> de, para(ok && fundo ? bloco : 0);
+            while (ok && falta) {
+                const uint32_t sai = (uint32_t)std::min<uint64_t>(bloco, falta);
+                ok = le(c, 4);
+                const uint32_t n = ok ? u32(c) : 0;
+                pos += 4 + (int64_t)n;
+                ok = ok && n > 6 && pos <= tam;
+                if (ok && !fundo) ok = pula(pos);
+                else if (ok) {
+                    de.resize(n);
+                    ok = le(de.data(), n) && inflar(de.data(), (int)n, para.data(), (int)sai) == (int)sai;
+                    uint32_t a = 1, b = 0;  // a soma que o zlib deixa no fim do trecho
+                    for (uint32_t i = 0; ok && i < sai;) {
+                        for (uint32_t k = std::min(sai, i + 5552); i < k; i++) { a += (unsigned char)para[i]; b += a; }
+                        a %= 65521; b %= 65521;
+                    }
+                    const unsigned char* q = (unsigned char*)de.data() + n - 4;
+                    ok = ok && ((uint32_t)q[0] << 24 | q[1] << 16 | q[2] << 8 | q[3]) == (b << 16 | a);
+                }
+                falta -= sai;
+            }
+            ok = ok && pos == tam;
+        } else if (!memcmp(c, "RASTATE", 7)) {
+            std::vector<char> resto(fundo ? 1 << 16 : 0);
+            while (le(c, 8)) {
+                pos += 8;
+                if (!memcmp(c, "END ", 4)) { ok = true; break; }
+                int64_t n = ((int64_t)u32(c + 4) + 7) & ~7LL;
+                pos += n;
+                if (pos > tam) break;
+                if (!fundo) { if (!pula(pos)) break; continue; }
+                bool leu = true;  // sem soma para conferir, mas o cartão tem de entregar tudo
+                for (size_t k; leu && n; n -= k) { k = (size_t)std::min<int64_t>(n, resto.size()); leu = le(resto.data(), k); }
+                if (!leu) break;
+            }
+        }
+    }
+    fclose(f);
+    return erro ? NAO_LIDO : ok ? INTEIRO : ESTRAGADO;
+}
+// O que está no cartão, e não na memória. Sem isto confirmado, nada que dependa deste save pode ser apagado ou trocado de nome.
+static SaveEstado conferir(const S& p) { return firmar(p, O_RDONLY) && firmarPasta(p) ? saveInteiro(p, true) : NAO_LIDO; }
+
+// Enquanto um jogo que grava ao sair está aberto, o automático de antes fica em .state.auto.anterior, e o diário diz como
+// terminar: caminho do automático, se havia um, o modo e o jogo.
+//   N  jogo novo (A): o automático de antes saiu do lugar. Com o novo completo, ele vira o .state.auto.guardado, um por jogo
+//   X  continuar do automático: o de antes é uma cópia, apagada quando o novo está completo
+//   E  abrir um espaço: o automático é uma cópia do espaço, e o de antes sai como no X
+// Enquanto o diário existe, nada do que ele cita é apagado sem que o substituto tenha sido relido do cartão. Qualquer falha
+// deixa o diário e a última cópia boa onde estão, e a próxima abertura tenta de novo antes de mexer em outro save.
+//
+// Uma quinta linha diz se a retomada já vale. No Nintendo 64 o emulador avisa que carregou segundos antes de o jogo estar
+// mesmo no ponto salvo, e sair nesse intervalo pode gravar o começo do jogo, num save inteiro:
+//   espera  ainda não se sabe; se acabar assim, por saída, queda ou chave, o X fica com o ponto de antes
+//   certa   o jogo passou da janela (ver jogar() em main.cpp): o save novo vale
+//   breve   decidido: o save novo vai para .state.auto.breve. Gravado antes de mexer, para uma interrupção não mudar a decisão
+static S diario() { return L.dados + "/save-aberto"; }
+static bool diarioPor(const S& estado) {
+    std::vector<S> l;
+    if (lerTudo(diario(), l) != 1 || l.size() < 4) return false;
+    l.resize(5);
+    if (l[4] == estado) return true;
+    l[4] = estado;
+    return gravar(diario(), juntar(l));
+}
+static bool foiBreve = false;
+bool saveBreve() { bool b = foiBreve; foiBreve = false; return b; }
+static bool diarioApagar() {
+    if (unlink(diario().c_str()) && errno != ENOENT) return false;
+    firmarPasta(diario());  // se voltar depois de um corte, resolver de novo dá no mesmo
+    return true;
+}
+static bool saveFechar(const S& au, bool havia, char modo, const S& jogo, bool bem, const S& retomada) {  // false = ficou pendente
+    const S ant = au + ".anterior", guardado = au + ".guardado";
+    const int temAu = ha(au), temAnt = ha(ant), temGuardado = ha(guardado);
+    if (temAu < 0 || temAnt < 0 || temGuardado < 0) return false;
+    if (retomada == "breve") foiBreve = true;  // interrompido depois de decidir: o aviso também vale
+    if (havia && !temAnt) return firmarPasta(au) && diarioApagar();  // parou antes da troca ou depois de resolver
+    const int mudou = temAu ? regravado(au) : 0;
+    if (mudou < 0) return false;
+    // Primeiro no cartão, depois conferido por inteiro. Se o fsync falhou, a releitura da próxima tentativa mostra o que ficou.
+    // Tudo é conferido antes de qualquer troca: se um dos dois não puder ser lido, os dois ficam onde estão.
+    const SaveEstado eAu = mudou ? conferir(au) : ESTRAGADO;
+    if (eAu == NAO_LIDO) return false;
+    const bool novo = mudou && eAu == INTEIRO, guarda = modo == 'N' || (!bem && !temGuardado), duvida = retomada == "espera" || retomada == "breve";
+    const SaveEstado eAnt = havia && (!novo || guarda || duvida) ? conferir(ant) : INTEIRO;  // o que só vai ser apagado não precisa
+    if (eAnt == NAO_LIDO) return false;
+    if (novo && duvida && eAnt == INTEIRO) {  // com o de antes estragado, o novo é o que resta, e vale
+        if (!diarioPor("breve")) return false;
+        foiBreve = true;
+        fprintf(stderr, "m27-launcher: saiu antes de confirmar a retomada; fica o ponto de antes: %s\n", au.c_str());
+        if (!mudarNome(au, au + ".breve") || !firmarPasta(au)) return false;
+        if (havia && !mudarNome(ant, au)) return false;
+    } else if (novo) {
+        firmar(au + ".png", O_RDONLY);
+        Jogo g;
+        g.caminho = jogo;
+        savesEsquecer();
+        if (!jogo.empty() && !marcar(g, maiorEspaco(g))) return false;  // sem a marca, o X poderia abrir um espaço mais velho
+        // Depois de uma queda, o de antes só é apagado se já houver um guardado. Um de antes estragado não toma o lugar do guardado.
+        if (havia && !(guarda ? mudarNome(ant, eAnt == INTEIRO ? guardado : au + ".incompleto") : apagarPar(ant))) return false;
+    } else if (havia && !mudou && temAu && modo == 'X' && eAnt == ESTRAGADO) {
+        // No X o automático é o original e o .anterior, a cópia: uma cópia estragada não volta por cima dele.
+        if (!mudarNome(ant, au + ".incompleto")) return false;
+    } else {
+        if (mudou) {
+            fprintf(stderr, "m27-launcher: save incompleto; volta o de antes: %s\n", au.c_str());
+            if (!mudarNome(au, au + ".incompleto")) return false;
+        } else if (!havia && modo != 'X' && !apagarPar(au)) return false;  // era só a cópia do espaço
+        if (havia && !mudarNome(ant, au)) return false;
+    }
+    savesEsquecer();
+    return firmarPasta(au) && diarioApagar();
+}
+static bool savesRecuperarDe(bool bem) {
+    struct stat s;
+    if (stat(diario().c_str(), &s)) return errno == ENOENT;
+    std::vector<S> l;
+    if (lerTudo(diario(), l) < 0) return false;
+    S au = l.empty() ? S() : l[0];
+    bool ok;
+    // o diário da 2.1 só tinha as duas primeiras linhas, e só existia ao abrir um espaço
+    if (l.size() > 1 && au.size() > 5 && au.compare(0, L.estados.size() + 1, L.estados + "/") == 0 && au.compare(au.size() - 5, 5, ".auto") == 0)
+        ok = saveFechar(au, l[1] == "1", l.size() > 2 && !l[2].empty() ? l[2][0] : 'E', l.size() > 3 ? l[3] : S(), bem, l.size() > 4 ? l[4] : S());
+    else ok = diarioApagar();
+    savesEsquecer();
+    if (!ok) fprintf(stderr, "m27-launcher: save ainda por recuperar: %s\n", au.c_str());
+    return ok;
+}
+bool savesRecuperar() { return savesRecuperarDe(false); }
+// Um .anterior sem diário só existe se o diário se perdeu. Pode ser a única cópia boa: só sai se o automático estiver inteiro.
+static bool sobraResolver(const S& au) {
+    const S ant = au + ".anterior";
+    const int temAnt = ha(ant), temAu = ha(au);
+    if (temAnt < 0 || temAu < 0) return false;
+    if (!temAnt) return true;
+    // Um erro de leitura ou de gravação não prova que o save está estragado: nada muda, e a próxima abertura tenta de novo.
+    const SaveEstado eAu = temAu ? conferir(au) : ESTRAGADO;
+    if (eAu == NAO_LIDO) return false;
+    if (eAu == INTEIRO) return apagarPar(ant) && firmarPasta(au);
+    const SaveEstado eAnt = conferir(ant);
+    if (eAnt == NAO_LIDO) return false;
+    if (temAu && eAnt == ESTRAGADO) return mudarNome(ant, au + ".incompleto") && firmarPasta(au);
+    return (!temAu || mudarNome(au, au + ".incompleto")) && mudarNome(ant, au) && firmarPasta(au);
 }
 
 // O jogador desliga na chave. Sem isto, um save recém-feito ficaria até meio minuto só na memória.
+// PSP, Neo Geo e FBNeo gravam em subpastas de salvos/, que podem nascer durante o jogo. O Dreamcast grava em bios/dc e deixa
+// o arquivo aberto, então ali conta cada escrita, e não o fechamento.
 Guarda guardaAbrir(const Jogo& g) {
     Guarda w;
     S pasta = arqDe(paiDe(g.caminho)), salvos = L.jogos + "/salvos";
-    w.ino = inotify_init1(IN_CLOEXEC);
+    w.ino = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (w.ino < 0 || pipe2(w.para, O_CLOEXEC)) { if (w.ino >= 0) close(w.ino); w.ino = -1; return w; }
     const bool port = sistemas[g.sis].port;  // um port grava na pasta dele: em vez de vigiar arquivos, guarda de tempos em tempos
-    if (!port) for (auto& d : {L.estados, salvos}) {
-        mkdir(d.c_str(), 0755);
-        mkdir((d + "/" + pasta).c_str(), 0755);
-        inotify_add_watch(w.ino, (d + "/" + pasta).c_str(), IN_CLOSE_WRITE | IN_MOVED_TO);
+    auto pastas = std::make_shared<std::map<int, S>>();
+    const int ino = w.ino;
+    std::function<void(const S&, int)> vigia = [ino, pastas, &vigia](const S& d, int fundo) {
+        int k = inotify_add_watch(ino, d.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_ONLYDIR);
+        if (k < 0) return;
+        (*pastas)[k] = d;
+        if (fundo > 0 && pastas->size() < 200) for (auto& i : listar(d)) if (i.pasta && i.nome != "NAND") vigia(d + "/" + i.nome, fundo - 1);  // NAND: arquivos de fábrica do PSP
+    };
+    if (!port) {
+        for (auto& d : {L.estados, salvos}) {
+            mkdir(d.c_str(), 0755);
+            mkdir((d + "/" + pasta).c_str(), 0755);
+        }
+        inotify_add_watch(w.ino, (L.estados + "/" + pasta).c_str(), IN_CLOSE_WRITE | IN_MOVED_TO);
+        vigia(salvos + "/" + pasta, 4);
+        if (sistemas[g.sis].nucleo == "flycast") inotify_add_watch(w.ino, (L.jogos + "/bios/dc").c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_MODIFY);
     }
     int disco = open(L.jogos.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    std::thread([w, disco, port] {
-        char b[4096];
+    std::thread([w, disco, port, pastas] {
+        alignas(inotify_event) char b[8192];
         pollfd f[2] = {{w.ino, POLLIN, 0}, {w.para[0], POLLIN, 0}};
+        int vezes = 0;
         for (;;) {
             if (poll(f, 2, port ? 5000 : -1) < 0 && errno != EINTR) break;
-            bool fim = f[1].revents;
-            if (!fim && f[0].revents) {
-                usleep(200000);  // a foto e outros arquivos do mesmo save vêm logo depois
-                if (read(w.ino, b, sizeof b) < 0) break;
+            bool fim = f[1].revents, mudou = port;
+            // Um save é uma rajada de arquivos: grava quando ela para por 200 ms ou, se não parar, a cada 2 s.
+            for (int64_t t = agora(); !fim && f[0].revents;) {
+                ssize_t n = read(w.ino, b, sizeof b);
+                for (char* c = b; n > 0 && c < b + n;) {
+                    auto* e = (inotify_event*)c;
+                    c += sizeof *e + e->len;
+                    if (e->mask & IN_IGNORED) { pastas->erase(e->wd); continue; }
+                    if (!(e->mask & IN_CREATE)) { mudou = true; continue; }
+                    auto i = pastas->find(e->wd);
+                    if (!(e->mask & IN_ISDIR) || !e->len || i == pastas->end() || pastas->size() >= 200) continue;
+                    S d = i->second + "/" + e->name;  // pasta nova, como a de um jogo de PSP que salva pela primeira vez
+                    std::vector<S> fila = {d};
+                    while (!fila.empty()) {
+                        S x = fila.back();
+                        fila.pop_back();
+                        int k = inotify_add_watch(w.ino, x.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_ONLYDIR);
+                        if (k < 0) continue;
+                        (*pastas)[k] = x;
+                        for (auto& y : listar(x)) if (y.pasta) fila.push_back(x + "/" + y.nome); else mudou = true;  // chegou antes da vigia
+                    }
+                }
+                if (agora() - t > 2000 || poll(f, 2, 200) <= 0) break;
+                fim = f[1].revents;
             }
-            if (disco >= 0) syncfs(disco);
+            if ((mudou || fim) && disco >= 0) { syncfs(disco); vezes++; }
             if (fim) break;
         }
+        fprintf(stderr, "m27-launcher: saves gravados %d vezes durante o jogo\n", vezes);
         if (disco >= 0) close(disco);
         close(w.ino);
         close(w.para[0]);
@@ -697,27 +1068,7 @@ Comando prepararJogo(const Jogo& g, int modo, bool continuar, bool claro) {
     S so = L.nucleos + "/" + nuc + "_libretro.so";
     if (!existe(so)) { c.erro = fmt(T("Falta o emulador de %s"), s.nome.c_str()); return c; }
 
-    bool carrega = modo == RESUME || (modo == PLAY && continuar && !s.semAuto), grava = continuar && !s.semAuto;
-    if (modo >= SLOT_BASE) {
-        // O RetroArch abre direto no estado automático: ele recebe uma cópia do espaço escolhido.
-        S au = saveArq(g, AUTO), de = saveArq(g, modo - SLOT_BASE);
-        apagarPar(au + ".anterior");
-        gravar(diario(), au + (existe(au) ? "\n1\n" : "\n0\n"));  // 1 = havia um automático
-        mudarNome(au, au + ".anterior");
-        if (!copiar(de, au)) {
-            autoDevolver(au);
-            c.erro = T("Não foi possível abrir o jogo.");
-            return c;
-        }
-        copiar(saveFoto(g, modo - SLOT_BASE), au + ".png");
-        c.copiou = true;
-        carrega = true;
-    }
-
-    marcasLer();
-    if (!marcas.count(g.caminho)) marcar(g, maiorEspaco(g));  // até aqui, o automático é o mais novo
-    marcarData(saveArq(g, AUTO));
-    c.autoAntes = gravadoEm(saveArq(g, AUTO));
+    const bool grava = continuar && !s.semAuto, carrega = modo == RESUME || modo >= SLOT_BASE || (modo == PLAY && continuar && !s.semAuto);
 
     S tema = L.tmp + "/launcher-rgui.cfg", cfg = L.tmp + "/launcher.cfg";
     const char *bg = claro ? "0xF0F3F1EC" : "0xF0151719", *bg2 = claro ? "0xF0E4E1D9" : "0xF0202327", *tx = claro ? "0xFF1D1F21" : "0xFFECEBE6",
@@ -736,20 +1087,68 @@ Comando prepararJogo(const Jogo& g, int modo, bool continuar, bool claro) {
     S lista;
     auto mais = [&](const S& f) { if (existe(f)) lista += (lista.empty() ? "" : "|") + f; };
     mais(L.conf + "/nucleos/" + nuc + ".cfg");
+    if (!prefInt("menu_completo", 0)) mais(L.conf + "/menu-enxuto.cfg");
     if (tela95()) mais(L.conf + "/tela-95.cfg");
     mais(cfg);
+
+    // Por último, os saves: daqui em diante só a falta de proteção impede o jogo de abrir.
+    const bool livre = savesRecuperar();
+    const bool ordem = marcasLer() && (marcas.count(g.caminho) || marcar(g, maiorEspaco(g)));  // até aqui, o automático é o mais novo
+    const char m = modo >= SLOT_BASE ? 'E' : carrega ? 'X' : 'N';
+    if (grava || m == 'E') {  // sem gravar ao sair, o automático só é mexido para abrir um espaço
+        const S au = saveArq(g, AUTO), ant = au + ".anterior";
+        // Há um diário só: abrir outro jogo por cima apagaria o caminho de volta do save pendente.
+        if (!livre || !sobraResolver(au)) { c.erro = T("Há um save por recuperar e o cartão não deixou. Nada foi apagado. Reinicie o console."); return c; }
+        // Ao fechar, este jogo terá de entrar no saves-ordem. Sem conseguir ler ou gravar o arquivo, melhor nem abrir.
+        if (!ordem) { c.erro = T(SEM_ORDEM_TXT); return c; }
+        const int tem = ha(au);
+        const bool havia = tem == 1;
+        bool ok = tem >= 0;
+        const bool janela = nuc == "parallel_n64" && (m == 'E' || (m == 'X' && havia));
+        const S d = au + (havia ? "\n1\n" : "\n0\n") + m + "\n" + g.caminho + "\n" + (janela ? "espera\n" : "");
+        if (ok && m == 'X' && havia) {
+            ok = copiar(au, ant);
+            if (ok) copiar(au + ".png", ant + ".png");
+            ok = ok && !utimensat(AT_FDCWD, au.c_str(), MARCA, 0) && gravar(diario(), d);
+            if (!ok && diarioApagar()) apagarPar(ant);  // o automático não saiu do lugar
+        } else if (ok) {
+            ok = gravar(diario(), d);
+            if (!ok) diarioApagar();
+            else {
+                if (havia) ok = mudarNome(au, ant) && firmarPasta(au);
+                // O RetroArch abre direto no estado automático: ele recebe uma cópia do espaço escolhido.
+                if (ok && m == 'E') {
+                    ok = copiar(saveArq(g, modo - SLOT_BASE), au, MARCA);
+                    if (ok) copiar(saveFoto(g, modo - SLOT_BASE), au + ".png");
+                }
+                if (!ok) saveFechar(au, havia, m, g.caminho, true, "");  // se nem isto der, o diário fica e a próxima abertura tenta
+            }
+        }
+        savesEsquecer();
+        if (!ok) { c.erro = T("Não foi possível proteger o save. O cartão pode estar cheio."); return c; }
+        c.pendente = true;
+        c.janela = janela;
+    }
     c.args = {amb("M27_RETROARCH", "/usr/bin/retroarch"), "--config", L.raCfg, "--appendconfig", lista, "-L", so, g.caminho};
     return c;
 }
-void jogoFechou(const Jogo& g, const Comando& c) {
-    if (sistemas[g.sis].port) return;
-    S au = saveArq(g, AUTO);
-    int64_t t = gravadoEm(au);
-    bool gravou = t && t != c.autoAntes;  // o RetroArch gravou o automático ao sair
-    if (c.copiou && gravou) unlink(diario().c_str());
-    else if (c.copiou) autoDevolver(au);  // era só a cópia do espaço: volta o automático de antes
+bool retomadaCerta(const Jogo& g, bool pediu) {
+    // Sem saber de um pedido de saída, o automático ainda intocado mostra que o emulador não começou a gravar.
+    if (!pediu && regravado(saveArq(g, AUTO))) return false;
+    return diarioPor("certa");
+}
+bool jogoFechou(const Jogo& g, const Comando& c, bool bem) {
+    if (sistemas[g.sis].port) return true;
+    const bool ok = !c.pendente || savesRecuperarDe(bem);
     savesEsquecer();
-    if (gravou) marcar(g, maiorEspaco(g));
+    return ok;
+}
+bool jogosFirmar() {
+    int d = open(L.jogos.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (d < 0) return false;
+    const bool ok = !syncfs(d);
+    close(d);
+    return ok;
 }
 
 // ------------------------------------------------------------------ aparelho
@@ -796,7 +1195,9 @@ static S SYS() { return amb("M27_SYS", "/sys/class"); }
 
 // ajustes: "volume% brilho% tela95 falante"
 static int aj[4] = {30, 60, 0, 1};
-static void ajGravar() { gravar(L.dados + "/ajustes", fmt("%d %d %d %d\n", aj[0], aj[1], aj[2], aj[3])); }
+static bool ajMudou = false;  // volume ou brilho ainda fora do cartão
+static void ajGravar() { ajMudou = !gravar(L.dados + "/ajustes", fmt("%d %d %d %d\n", aj[0], aj[1], aj[2], aj[3])); }
+void ajustesGravar() { if (ajMudou) ajGravar(); }
 static void aplicarBrilho() {
     S d = primeiro(SYS() + "/backlight", "max_brightness");
     if (d.empty()) return;
@@ -805,7 +1206,8 @@ static void aplicarBrilho() {
 }
 void aparelhoIniciar() {
     int a[4];
-    if (sscanf(lerLinha(L.dados + "/ajustes").c_str(), "%d %d %d %d", a, a + 1, a + 2, a + 3) == 4) memcpy(aj, a, sizeof aj);
+    ajustesGravar();
+    if (!ajMudou && sscanf(lerLinha(L.dados + "/ajustes").c_str(), "%d %d %d %d", a, a + 1, a + 2, a + 3) == 4) memcpy(aj, a, sizeof aj);
     aj[0] = std::max(0, std::min(100, aj[0]));
     aj[1] = std::max(10, std::min(100, aj[1]));
     som("Master", SNDRV_CTL_ELEM_TYPE_INTEGER, aj[0]);
@@ -815,9 +1217,9 @@ void aparelhoIniciar() {
     if (!prefTxt("leds").empty()) ledsPor(prefInt("leds", 1));
 }
 int volume() { return (int)lround(aj[0] * VOL_MAX / 100.); }
-void volumePor(int v) { aj[0] = std::max(0, std::min(VOL_MAX, v)) * 100 / VOL_MAX; som("Master", SNDRV_CTL_ELEM_TYPE_INTEGER, aj[0]); ajGravar(); }
+void volumePor(int v) { aj[0] = std::max(0, std::min(VOL_MAX, v)) * 100 / VOL_MAX; som("Master", SNDRV_CTL_ELEM_TYPE_INTEGER, aj[0]); ajMudou = true; }
 int brilho() { return std::max(1, (int)lround(aj[1] * BRILHO_MAX / 100.)); }
-void brilhoPor(int v) { aj[1] = std::max(1, std::min(BRILHO_MAX, v)) * 100 / BRILHO_MAX; aplicarBrilho(); ajGravar(); }
+void brilhoPor(int v) { aj[1] = std::max(1, std::min(BRILHO_MAX, v)) * 100 / BRILHO_MAX; aplicarBrilho(); ajMudou = true; }
 bool falante() { return aj[3]; }
 void falantePor(bool b) { aj[3] = b; som("Speaker", SNDRV_CTL_ELEM_TYPE_BOOLEAN, b ? 100 : 0); ajGravar(); }
 bool tela95() { return aj[2]; }
@@ -846,10 +1248,24 @@ void processador(const char* m) {
     for (int i = 0; i < 8; i++) if (!escreverDireto(fmt("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_governor", i), m)) break;
 }
 bool jogosSoLeitura(bool so) {
+    if (so) ajustesGravar();
     sync();
-    if (!mount(nullptr, L.jogos.c_str(), nullptr, MS_REMOUNT | MS_NOATIME | (so ? MS_RDONLY : 0), nullptr)) return true;
+    struct statvfs f;
+    // o que vale é o estado que o kernel mostra depois, e não só a resposta ao pedido
+    if (!mount(nullptr, L.jogos.c_str(), nullptr, MS_REMOUNT | MS_NOATIME | (so ? MS_RDONLY : 0), nullptr) && !statvfs(L.jogos.c_str(), &f) && !(f.f_flag & ST_RDONLY) == !so) {
+        // o registro que fica na memória depois de um reinício diz se a sessão acabou em ordem (ver m27-inicio)
+        escreverDireto("/dev/kmsg", so ? "m27: area de jogos fechada\n" : "m27: area de jogos aberta de novo\n");
+        return true;
+    }
     fprintf(stderr, "m27-launcher: %s nao mudou para %s: %s\n", L.jogos.c_str(), so ? "so leitura" : "gravacao", strerror(errno));
     return false;
+}
+
+std::vector<S> avisosDaPartida() {
+    S a = L.tmp + "/avisos";
+    auto l = lerLinhas(a);
+    unlink(a.c_str());
+    return l;
 }
 
 std::vector<std::pair<S, S>> infoSistema(int bat, bool chg, int nj, int ns) {

@@ -2,6 +2,7 @@
 #include "baixar.h"
 static S ellipsize(const S& s, float mx);
 static std::vector<S> wrap(const S& s, float mx, int maxL);
+static void escurecer(Canvas& c);
 static Rect janela(Canvas& c, float cw, float ch, const S& titulo);
 static bool capasOpen;
 static Baixa baixa;
@@ -45,8 +46,7 @@ bool uiCapas() {
     return true;
 }
 static void drawCapas(Canvas& c) {
-    paint.setColor(th.scrim);
-    c.drawRect(0, 0, W, H, paint);
+    escurecer(c);
     const float cw = 660;
     Rect j = janela(c, cw, 316, T("Capas e artes de fundo"));
     float y = j.t + 84;

@@ -1,4 +1,11 @@
 #!/bin/sh
-# Última coisa a rodar antes de reiniciar.
-killall -q retroarch m27-launcher umtprd; sleep 1; sync
+# Última coisa a rodar antes de reiniciar. Um jogo aberto sai primeiro, para gravar o save, e o launcher só depois: se ele caísse
+# antes, o kernel também pediria ao jogo para fechar. O m27-guarda repassa um pedido só e força depois de 15 s.
+R=/run/m27
+aberto() { pidof m27-guarda retroarch || { [ -e $R/jogo ] && pidof m27-launcher; }; }
+killall -q m27-guarda
+i=0; while aberto >/dev/null && [ $i -lt 180 ]; do usleep 100000; i=$((i+1)); done
+killall -q -9 m27-guarda retroarch
+killall -q m27-launcher umtprd; sleep 1; sync
 umount /jogos/bios/PPSSPP 2>/dev/null; umount /jogos 2>/dev/null || mount -o remount,ro /jogos
+grep -q ' /jogos [^ ]* rw' /proc/mounts || echo "m27: area de jogos fechada" >/dev/kmsg

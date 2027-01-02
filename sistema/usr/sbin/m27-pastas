@@ -5,7 +5,10 @@ for s in $(sed -n 's/^\([a-z0-9]*\)|.*/\1/p' /etc/m27/sistemas.conf); do
 	[ -d "$s/imagens" ] && [ -d "$s/fundos" ] || mkdir -p "$s/imagens" "$s/fundos"
 done
 [ -f LEIA-ME.txt ] && cmp -s LEIA-ME.txt /etc/m27/LEIA-ME.txt || cp /etc/m27/LEIA-ME.txt . 2>/dev/null
-[ -f .m27/opcoes.opt ] || cp /etc/m27/opcoes.opt .m27/
+# Desligar na chave pode deixar um arquivo de opções vazio ou só com zeros. Sem nenhuma linha "nome = valor", o nosso é refeito e
+# o do emulador sai: o RetroArch cria outro a partir do nosso.
+grep -q = .m27/opcoes.opt 2>/dev/null || { cp /etc/m27/opcoes.opt .m27/opcoes.novo && sync && mv -f .m27/opcoes.novo .m27/opcoes.opt; }
+[ -d .m27/config ] && find .m27/config -type f -name '*.opt' -exec grep -L = {} + | while IFS= read -r f; do echo "m27: opcoes vazias apagadas: $f"; rm -f "$f"; done
 # opção nova da imagem entra no arquivo que já existe; a que o jogador mudou fica como está
 awk 'NR == FNR { tem[$1] = 1; next } NF && !($1 in tem)' .m27/opcoes.opt /etc/m27/opcoes.opt >/run/m27/novas
 [ -s /run/m27/novas ] && cat /run/m27/novas >>.m27/opcoes.opt

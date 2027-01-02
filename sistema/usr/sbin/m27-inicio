@@ -24,6 +24,21 @@ aparelhos & U=$!
 
 mountpoint -q /jogos || { echo "m27: sem particao de jogos; usando a RAM"; mount -t tmpfs -o size=64m tmpfs /jogos; }
 . m27-pastas
+# Se a sessão anterior caiu, o kernel deixou o registro numa memória que sobrevive ao reinício (não a desligar na chave)
+quedas() {
+	mountpoint -q /sys/fs/pstore || mount -t pstore pstore /sys/fs/pstore || return
+	set -- /sys/fs/pstore/dmesg-*
+	if [ -e "$1" ]; then cat "$@" >/run/m27/queda.txt; m27-queda kernel /run/m27/queda.txt "o kernel caiu na sessao anterior" || return
+	elif [ -s /sys/fs/pstore/console-ramoops-0 ]; then
+		# sem queda do kernel, só interessa a sessão que acabou sem fechar a área de jogos, como quando o watchdog reinicia
+		case $(grep -a -o 'm27: area de jogos [a-z ]*' /sys/fs/pstore/console-ramoops-0 | tail -n 1) in
+		*fechada) ;;
+		*) m27-queda reinicio /sys/fs/pstore/console-ramoops-0 "a sessao anterior acabou sem fechar a area de jogos" || return ;;
+		esac
+	fi
+	for f in /sys/fs/pstore/dmesg-* /sys/fs/pstore/console-ramoops-0; do [ ! -e "$f" ] || rm -f "$f"; done   # libera a memória para a próxima
+}
+[ -e /run/m27/preparo ] || quedas &
 # o Wi-Fi só faz algo quando um adaptador USB aparece; começa depois do menu
 ( sleep 6; exec setsid m27-wifi </dev/null >/dev/null 2>&1 ) &
 # a internet do celular pelo cabo também: só age se foi ligada no menu

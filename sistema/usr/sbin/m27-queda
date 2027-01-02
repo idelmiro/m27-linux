@@ -1,0 +1,12 @@
+#!/bin/sh
+# m27-queda TIPO ARQUIVO TÍTULO: guarda o fim de um registro em /jogos/.m27/quedas. Ficam os cinco mais novos.
+# O console não tem relógio, então a ordem está no número do nome. TIPO: kernel, reinicio ou jogo.
+T=$1; A=$2; D=${M27_JOGOS:-/jogos}/.m27/quedas
+exec 9>"${M27_TMP:-/run/m27}/quedas.trava"; flock 9
+mkdir -p "$D" && cd "$D" || exit 1
+# do reinício sem causa conhecida basta o último, para não tomar o lugar das quedas
+[ "$T" != reinicio ] || rm -f ./*-reinicio.txt
+n=$(ls | sed -n 's/^0*\([0-9]*\)-[a-z]*\.txt$/\1/p' | sort -n | tail -n 1); n=$(printf %04d $((${n:-0} + 1)))
+{ echo "$3"; echo "M27 Linux $(cat "${M27_ETC:-/etc/m27}/versao")"; echo; tail -c 65536 "$A" || :; } >novo && sync && mv -f novo "$n-$T.txt" || { rm -f novo; exit 1; }
+ls | grep '^[0-9]*-[a-z]*\.txt$' | sort -n | head -n -5 | while read -r f; do rm -f "$f"; done
+sync

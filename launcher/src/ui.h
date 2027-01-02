@@ -20,10 +20,11 @@ bool uiWifi();                // relê o Wi-Fi; true = a janela dele está abert
 bool uiCapas();               // relê o download de capas; true = ele está em andamento ou a janela está aberta
 void uiAbrindo(const Jogo* g);
 void uiVoltou();              // fechou um jogo: ele passou a ser o primeiro dos últimos jogados
-void uiAviso(const S& msg);
+void uiAviso(const S& msg, int ms = 3500);
 void uiBateria(int pct, bool chg);
 void uiApagada(bool b);
-void uiFim(bool b);           // tela "pode desligar na chave"
+enum { FIM_NAO, FIM_PODE, FIM_ESPERE };
+void uiFim(int f);            // tela "pode desligar na chave", ou "espere" se o cartão ainda não está protegido
 int uiApagarMin();
 bool uiClaro();
 bool uiContinuar();

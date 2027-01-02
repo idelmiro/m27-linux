@@ -13,12 +13,14 @@
 #include <drm/drm_mode.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <malloc.h>
 #include <map>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include "baixar.h"
 #include "capas.h"
 #include "ui.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -313,6 +315,7 @@ static void acordar() {
 static void botao(Tecla k, bool ap) {
     if (k == K_NADA) return;
     if (!ap) {
+        ajustesGravar();  // volume e brilho: uma gravação ao soltar, e não uma a cada passo
         if (k == repetindo) repetindo = K_NADA;
         // SELECT age ao soltar, para SELECT + VOL (brilho) não trocar de tela.
         if (k == K_SELECT && selPreso) { selPreso = false; if (!selUsado) uiTecla(K_SELECT); }
@@ -334,36 +337,98 @@ static void botao(Tecla k, bool ap) {
 
 // ------------------------------------------------------------------ jogo
 
+// Quanto esperar o jogo gravar o save e sair antes de fechar à força. O N64 leva até 5,5 s (medido na 2.1); um cartão lento
+// pode demorar mais, e só um jogo travado gasta o prazo inteiro. O m27-fim e o m27-menu esperam um pouco mais que isto.
+static const int PRAZO_FECHAR = 15000;
+// Retomada no N64: o primeiro jogo depois de ligar só mostra a imagem uns 7 s depois de abrir (medido). Um pedido de saída
+// antes de JANELA não troca o ponto salvo. O tempo vai até o pedido, e não até o fim da gravação. Quando o RetroArch sai sem
+// que se veja o pedido (controle externo, menu dele), o jogo tem de ter ficado aberto mais GRAVACAO, que cobre os 5,5 s acima.
+static const int JANELA = 15000, GRAVACAO = 6000;
+
+// Como o jogo terminou, escrito pelo m27-guarda.
+struct Fim { int pedido = 0, forcado = 0, sinal = 0, codigo = 0; };
+
+static void registrarQueda(const S& log, const S& titulo) {
+    const char* q = getenv("M27_QUEDA");
+    if (!q) q = "/usr/sbin/m27-queda";
+    pid_t p = fork();
+    if (!p) {
+        sigset_t nada;
+        sigemptyset(&nada);
+        sigprocmask(SIG_SETMASK, &nada, nullptr);
+        execl(q, q, "jogo", log.c_str(), titulo.c_str(), (char*)nullptr);
+        _exit(127);
+    }
+    if (p > 0) waitpid(p, nullptr, 0);
+}
+
+static const char* const BREVE = "O jogo fechou logo depois de abrir. O X continua do ponto de antes.";
+static const char* const PENDENTE = "O cartão não gravou o save direito. O de antes está guardado. Reinicie o console.";
+
 static void jogar(const Pedido& p) {
     Jogo g = p.jogo;
-    Comando c = prepararJogo(g, p.modo, uiContinuar(), uiClaro());
-    if (!c.erro.empty()) { uiAviso(c.erro); return; }
+    ajustesGravar();
     uiAbrindo(&g);
     mostrar();
+    Comando c = prepararJogo(g, p.modo, uiContinuar(), uiClaro());
+    if (!c.erro.empty()) { uiAbrindo(nullptr); uiAtualizar(); uiAviso(c.erro); return; }
     historicoPor(g);
+    if (!jogosFirmar() && c.pendente) {  // sem a proteção no cartão, o jogo não abre
+        jogoFechou(g, c, true);
+        uiAbrindo(nullptr);
+        uiAtualizar();
+        uiAviso(T("Não foi possível proteger o save. O cartão pode estar cheio."));
+        return;
+    }
     telaFechar();
     processador("performance");
     int64_t ini = agora();
+    const char *guarda = getenv("M27_GUARDA"), *rl = getenv("M27_RA_LOG");
+    const S log = rl ? rl : "/tmp/retroarch.log", sessao = L.tmp + "/jogo", saiu = L.tmp + "/jogo-saiu";
+    if (!guarda) guarda = "/usr/sbin/m27-guarda";
+    std::vector<S> args = {guarda, std::to_string(getpid()), std::to_string(PRAZO_FECHAR), saiu};
+    args.insert(args.end(), c.args.begin(), c.args.end());
     std::vector<char*> av;
-    for (auto& a : c.args) av.push_back(&a[0]);
+    for (auto& a : args) av.push_back(&a[0]);
     av.push_back(nullptr);
     Guarda gd = guardaAbrir(g);
     jogadoresGravar();
+    unlink(saiu.c_str());
+    unlink((saiu + ".pid").c_str());
+    unlink((saiu + ".pedido").c_str());
+    // Existe enquanto há jogo aberto ou save a resolver: o m27-fim espera sumir, e o m27-menu sabe por ele que o launcher
+    // caiu com um jogo aberto.
+    if (FILE* f = fopen(sessao.c_str(), "we")) fclose(f);
     pid_t pid = fork();
     if (!pid) {
         unsetenv("MESA_SHADER_CACHE_DISABLE");
         sigset_t nada;
         sigemptyset(&nada);
         sigprocmask(SIG_SETMASK, &nada, nullptr);  // o USR1 bloqueado é só do launcher
-        int fd = open(getenv("M27_RA_LOG") ? getenv("M27_RA_LOG") : "/tmp/retroarch.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
         execv(av[0], av.data());
         _exit(127);
     }
     int st = 0, fd = abrirBotoes();
-    bool s = false, t = false;
+    bool s = false, t = false, pedi = false;
     int64_t saida = 0, limite = 5000;
-    int fase = 0;
+    int64_t combo = -1, tentar = 0;  // quando SELECT + START foi visto; quando gravar de novo a confirmação
+    bool janela = c.janela, vale = false;
+    auto confirmar = [&](bool aberto) {
+        if (!janela) return;
+        const int64_t dt = agora() - ini;
+        if (s && t && combo < 0) combo = dt;
+        if (aberto && combo >= 0 && dt - combo > PRAZO_FECHAR) combo = -1;  // não era saída: o jogo continua
+        const S q = lerLinha(saiu + ".pedido");
+        int64_t pediu = q.empty() ? -1 : atoll(q.c_str());
+        if (combo >= 0 && (pediu < 0 || combo < pediu)) pediu = combo;
+        if (pediu >= 0) { if (pediu < JANELA) return; vale = true; }
+        else if (!vale && (!aberto || dt < JANELA + GRAVACAO)) return;
+        if (aberto && dt < tentar) return;
+        if (retomadaCerta(g, vale)) { janela = false; fprintf(stderr, "m27-launcher: retomada confirmada aos %d ms\n", (int)dt); }
+        tentar = dt + 2000;
+    };
     while (pid > 0) {
         pid_t r = waitpid(pid, &st, WNOHANG);
         if (r == pid || (r < 0 && errno != EINTR)) break;
@@ -373,28 +438,49 @@ static void jogar(const Pedido& p) {
         while (fd >= 0 && read(fd, &e, sizeof e) == sizeof e) {
             if (e.type != EV_KEY || e.value == 2) continue;
             Tecla k = deCodigo(e.code);
-            if (k == K_SELECT) s = e.value;
-            else if (k == K_START) t = e.value;
+            if (k == K_SELECT || k == K_START) { (k == K_SELECT ? s : t) = e.value; if (s && t) confirmar(true); }
             else if (e.value && (k == K_VOLMAIS || k == K_VOLMENOS)) {
                 int d = k == K_VOLMAIS ? 1 : -1;
                 if (s) brilhoPor(brilho() + d); else volumePor(volume() + d);
-            }
+            } else if (!e.value) ajustesGravar();
         }
-        // SELECT + START por 5 s num jogo que travou: pede para fechar e, se preciso, força.
+        // SELECT + START por 5 s num jogo que travou: pede para fechar. O m27-guarda repassa um pedido só e, se preciso, força.
         // Com outro controle ligado ele é o jogador 1, e o RetroArch só lê os atalhos dele: aqui basta meio segundo.
-        if (s && t) { if (!saida) { saida = agora(); limite = controlesExternos().empty() ? 5000 : 500; } } else if (!fase) saida = 0;
-        if (saida && !fase && agora() - saida > limite) { kill(pid, SIGTERM); fase = 1; }
-        if (fase == 1 && agora() - saida > limite + 4000) { kill(pid, SIGKILL); fase = 2; fprintf(stderr, "m27-launcher: jogo fechado a forca\n"); }
+        if (s && t) { if (!saida) { saida = agora(); limite = controlesExternos().empty() ? 5000 : 500; } } else saida = 0;
+        if (saida && !pedi && agora() - saida > limite) { kill(pid, SIGTERM); pedi = true; }
+        confirmar(true);
     }
     int64_t dur = agora() - ini;
+    Fim r;
+    const bool contou = sscanf(lerLinha(saiu).c_str(), "%d %d %d %d", &r.pedido, &r.forcado, &r.sinal, &r.codigo) == 4;
+    if (!contou) {
+        // O próprio m27-guarda caiu ou não abriu. O kernel já pediu ao jogo para fechar: aqui só se espera.
+        const pid_t j = atoi(lerLinha(saiu + ".pid").c_str());
+        for (int i = 0; j > 0 && !kill(j, 0) && i < PRAZO_FECHAR / 100 + 20; i++) { if (i == PRAZO_FECHAR / 100) kill(j, SIGKILL); usleep(100000); }
+        r.codigo = 127;
+    }
     // Espera soltar os botões da saída, para START não abrir o menu na volta.
     for (int i = 0; i < 40 && algumApertado(fd); i++) usleep(50000);
     if (fd >= 0) close(fd);
+    ajustesGravar();  // o botão pode ter sido solto depois da última leitura
     processador("schedutil");
-    jogoFechou(g, c);
+    const bool port = sistemas[g.sis].port, aPedido = r.pedido && (!r.sinal || r.sinal == SIGTERM);
+    const bool falhou = pid < 0 || (!r.pedido && dur < 5000 && (r.sinal || r.codigo));
+    // um port pode sair com qualquer código; o RetroArch, só com zero
+    const bool caiu = !falhou && !r.forcado && !aPedido && (r.sinal || (r.codigo && !port));
+    confirmar(false);
+    const bool resolvido = jogoFechou(g, c, contou && !r.forcado && !caiu && !falhou);
     guardaFechar(gd);
-    bool falhou = pid < 0 || (!fase && dur < 5000 && (!WIFEXITED(st) || WEXITSTATUS(st)));
     if (!falhou) tempoSomar(g.caminho, dur);
+    if (falhou || caiu || r.forcado) {
+        const char* como = r.forcado ? "nao respondeu e foi fechado a forca" : falhou ? "nao abriu" : "fechou sozinho";
+        S tit = fmt("%s: %s apos %d s, sinal %d, saida %d", g.caminho.c_str(), como, (int)(dur / 1000), r.sinal, r.codigo);
+        fprintf(stderr, "m27-launcher: %s\n", tit.c_str());
+        registrarQueda(log, tit);
+    }
+    unlink(saiu.c_str());
+    unlink((saiu + ".pedido").c_str());
+    unlink(sessao.c_str());
     for (int i = 0; !telaAbrir(); i++) {
         telaFechar();
         if (i > 20) { fprintf(stderr, "m27-launcher: a tela nao voltou\n"); _exit(1); }  // o init abre de novo
@@ -403,7 +489,12 @@ static void jogar(const Pedido& p) {
     uiAbrindo(nullptr);
     uiAtualizar();
     uiVoltou();
-    if (falhou) uiAviso(T("Não foi possível abrir o jogo."));
+    const bool breve = saveBreve();
+    if (!resolvido) uiAviso(T(PENDENTE), 12000);
+    else if (breve) uiAviso(T(BREVE), 8000);
+    else if (falhou) uiAviso(T("Não foi possível abrir o jogo."));
+    else if (r.forcado) uiAviso(T("O jogo não respondeu e foi fechado à força."));
+    else if (caiu) uiAviso(T("O jogo fechou sozinho. O registro ficou guardado no cartão."));
     selPreso = false;
     repetindo = K_NADA;
     ultimoToque = agora();
@@ -431,6 +522,7 @@ static void trocaEsperar() {
 }
 static void telaTrocar() {
     int64_t t = agora();
+    ajustesGravar();  // a SDL fecha e não avisa que o botão foi solto
     telaFechar();
     if (!telaAbrir()) { fprintf(stderr, "m27-launcher: a troca de tela falhou\n"); _exit(1); }  // o m27-menu abre de novo
     int64_t a = agora();
@@ -465,6 +557,14 @@ static void preparar() {
     if (!p) _exit(127);
 }
 
+// Só diz que pode desligar depois que o kernel confirma a área de jogos fechada. Uma cópia pelo cabo ou um arquivo ainda
+// aberto impede; enquanto isso a tela pede para esperar, e o programa principal tenta de novo.
+static bool desligando;
+static void desligar() {
+    if (jogosSoLeitura(true)) { desligando = false; uiFim(FIM_PODE); }
+    else uiFim(FIM_ESPERE);
+}
+
 static void atender(const Pedido& p) {
     switch (p.tipo) {
         case Pedido::PREPARAR: preparar(); break;
@@ -482,9 +582,26 @@ static void atender(const Pedido& p) {
             jogosSoLeitura(true);
             if (!fork()) { execl("/sbin/reboot", "reboot", (char*)nullptr); _exit(127); }
             break;
-        case Pedido::DESLIGAR: jogosSoLeitura(true); uiFim(true); break;  // o console não tem como se desligar sozinho
-        case Pedido::RELIGAR: jogosSoLeitura(false); uiFim(false); break;
+        case Pedido::DESLIGAR:  // o console não tem como se desligar sozinho
+            baixaParar();
+            receberFechar();
+            desligando = true;
+            desligar();
+            break;
+        case Pedido::RELIGAR: desligando = false; jogosSoLeitura(false); uiFim(FIM_NAO); break;
         default: break;
+    }
+}
+
+// A SDL_WaitEventTimeout, no modo de tela do console, consulta tudo a cada 1 ms. Com o menu parado isso acordava o processador
+// centenas de vezes por segundo; 9 ms não se percebem ao apertar um botão.
+static const int PAUSA = 9;
+static bool esperarEvento(SDL_Event* e, int ms) {
+    for (const int64_t ate = agora() + ms;;) {
+        if (SDL_PollEvent(e)) return true;
+        const int64_t f = ate - agora();
+        if (f <= 0) return false;
+        SDL_Delay((Uint32)std::min<int64_t>(f, PAUSA));
     }
 }
 
@@ -520,9 +637,10 @@ static int fotos(int n, char** v) {
                 for (auto& x : k.args) printf(" [%s]", x.c_str());
                 printf(" %s\n", k.erro.c_str());
                 uiAbrindo(&p.jogo);
-            } else if (p.tipo == Pedido::DESLIGAR) uiFim(true);
-            else if (p.tipo == Pedido::RELIGAR) uiFim(false);
+            } else if (p.tipo == Pedido::DESLIGAR) uiFim(FIM_PODE);
+            else if (p.tipo == Pedido::RELIGAR) uiFim(FIM_NAO);
         } else if (a == "PREPARO") uiPreparo();
+        else if (a == "ESPERE") uiFim(FIM_ESPERE);
         else if (a == "WIFI") uiWifi();
         else if (a == "RECEBER") uiReceber();
         else if (a == "CAPAS") uiCapas();
@@ -534,6 +652,9 @@ static int fotos(int n, char** v) {
 
 int main(int n, char** v) {
     marca("abriu");
+    // Blocos de imagem voltam ao sistema assim que são soltos. Sem isto, depois da primeira imagem grande a glibc passa a
+    // guardar os blocos desse tamanho, e o launcher seguia ocupando a memória dela também durante os jogos.
+    mallopt(M_MMAP_THRESHOLD, 256 << 10);
     lugares();
     sistemasLer();
     if (n > 2 && !strcmp(v[1], "--foto")) { uiIniciar(); int r = fotos(n - 2, v + 2); fflush(stdout); _exit(r); }
@@ -543,7 +664,7 @@ int main(int n, char** v) {
     setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
     trocaEsperar();
     aparelhoIniciar();
-    savesRecuperar();
+    const bool recuperado = savesRecuperar();
     marca("aparelho");
     uiIniciar();
     marca("jogos lidos");
@@ -557,6 +678,13 @@ int main(int n, char** v) {
     Tecla eixos[SDL_CONTROLLER_AXIS_MAX] = {};        // o que cada eixo do controle externo está apertando
     bool preparo = false;  // o m27-preparar está trabalhando num cartão novo
     if (!preparoLer().ha) vigiarJogos();
+    for (auto& a : avisosDaPartida()) {
+        if (a == "conferencia") uiAviso(T("A conferência do cartão demorou demais e não foi concluída."), 12000);
+        else if (a == "erros") uiAviso(T("O cartão tem erros. Nada foi reparado. Copie os saves e confira o cartão num computador."), 12000);
+        else if (a == "naoconferiu") uiAviso(T("Não foi possível conferir o cartão."), 12000);
+        else if (a == "env") uiAviso(T("O arquivo m27.env tem um erro e foi ignorado."), 12000);
+    }
+    if (!recuperado) uiAviso(T(PENDENTE), 12000);
     int cru = -1;
     int64_t bat = -100000, checou = 0, inicio = agora();
     bool imgNova = false;
@@ -592,6 +720,8 @@ int main(int n, char** v) {
         if (uiMudou() || (imgNova && !apagada)) { imgNova = false; mostrar(); }
         if (apagarDepois && !painelEscuro()) { apagarDepois = false; telaApagarOutra(); }
         if (preparo) { ultimoToque = agora(); preparo = uiPreparo(); }
+        static int64_t tentou;
+        if (desligando && agora() - tentou > 1000) { desligar(); tentou = agora(); }
         const bool wifi = uiWifi() | uiCelular() | uiReceber();
         const bool capas = uiCapas();
         if (jogosNovos.exchange(false) && !uiJogosMudaram()) jogosNovos = true;
@@ -599,15 +729,16 @@ int main(int n, char** v) {
         esp = uiMudou() ? 0 : esp < 0 ? 1000 : std::min(esp + 1, 1000);
         if (repetindo != K_NADA) esp = std::min<int>(esp, std::max<int64_t>(0, repeteEm - agora()));
         if (preparo) esp = std::min(esp, 150);
+        if (desligando) esp = std::min(esp, 500);
         if (wifi) esp = std::min(esp, 300);
         if (capas) esp = std::min(esp, 500);
         if (cru >= 0) esp = std::min(esp, 15);
         if (botoes.empty() && cru < 0) esp = std::min(esp, 200);
         SDL_Event e;
-        if (SDL_WaitEventTimeout(&e, esp)) do {
+        if (esperarEvento(&e, esp)) do {
             if (e.type == EV_IMAGEM) imgNova = true;
             else switch (e.type) {
-                case SDL_QUIT: telaFechar(); _exit(0);  // as linhas das capas seguem esperando; não há o que destruir
+                case SDL_QUIT: ajustesGravar(); telaFechar(); _exit(0);  // as linhas das capas seguem esperando; não há o que destruir
                 case SDL_WINDOWEVENT: imgNova = true; break;
                 case SDL_KEYDOWN: if (botoes.empty() && cru < 0 && !e.key.repeat) botao(deTeclado(e.key.keysym.sym), true); break;
                 case SDL_KEYUP: if (botoes.empty() && cru < 0) botao(deTeclado(e.key.keysym.sym), false); break;
@@ -618,6 +749,7 @@ int main(int n, char** v) {
                     break;
                 }
                 case SDL_JOYDEVICEREMOVED:
+                    ajustesGravar();
                     // controle que some com um botão apertado não avisa que ele foi solto
                     if (!botoes.erase(e.jdevice.which)) { repetindo = K_NADA; selPreso = false; std::fill(eixos, eixos + SDL_CONTROLLER_AXIS_MAX, K_NADA); }
                     break;

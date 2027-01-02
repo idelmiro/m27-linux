@@ -5,7 +5,7 @@
 #include <thread>
 
 namespace {
-struct Item { Bmp b; bool pronto = false; uint64_t uso = 0; };
+struct Item { Bmp b; bool pronto = false; uint64_t uso = 0; size_t tam = 0; };  // tam = quanto dela está em bytes
 struct Tarefa { int tipo; S chave, arq; unsigned ger; };
 std::mutex m;
 std::condition_variable cv, vazio;
@@ -18,6 +18,18 @@ unsigned geracao = 0;
 int ocupados = 0;
 bool ligado = false;
 const size_t LIMITE = 24u << 20;
+size_t deFora = 0;  // o fundo do destaque, guardado em ui.cpp
+
+// Solta as imagens usadas há mais tempo, com as reduções delas, até caber no limite.
+void podar(const S& menos) {
+    while (bytes + deFora > LIMITE) {
+        auto v = itens.end();
+        for (auto it = itens.begin(); it != itens.end(); ++it) if (it->second.b && it->first != menos && (v == itens.end() || it->second.uso < v->second.uso)) v = it;
+        if (v == itens.end()) break;
+        bytes -= v->second.tam;
+        itens.erase(v);
+    }
+}
 
 void trabalhar() {
     std::unique_lock<std::mutex> t(m);
@@ -32,15 +44,10 @@ void trabalhar() {
         ocupados--;
         if (a.ger == geracao) {
             Item& i = itens[a.chave];
-            i.b = b; i.pronto = true; i.uso = ++rel;
-            if (b) bytes += b->bytes();
-            while (bytes > LIMITE) {
-                auto v = itens.end();
-                for (auto it = itens.begin(); it != itens.end(); ++it) if (it->second.b && it->first != a.chave && (v == itens.end() || it->second.uso < v->second.uso)) v = it;
-                if (v == itens.end()) break;
-                bytes -= v->second.b->bytes();
-                itens.erase(v);
-            }
+            bytes -= i.tam;
+            i.b = b; i.pronto = true; i.uso = ++rel; i.tam = b ? b->bytes() : 0;
+            bytes += i.tam;
+            podar(a.chave);
         }
         if (fila.empty() && !ocupados) vazio.notify_all();
         auto f = avisar;
@@ -73,6 +80,17 @@ bool imagemFalta(int tipo, const S& c) {
 void imagensEsquecer() {
     std::lock_guard<std::mutex> t(m);
     itens.clear(); fila.clear(); bytes = 0; geracao++;
+}
+// As reduções nascem na linha que desenha, e só ela pode olhar para elas: por isso a conta é feita aqui, e não em trabalhar().
+void imagensContar(size_t fora) {
+    static unsigned vistas = 0;
+    if (vistas == imgReducoes() && fora == deFora) return;
+    vistas = imgReducoes();
+    std::lock_guard<std::mutex> t(m);
+    deFora = fora;
+    bytes = 0;
+    for (auto& i : itens) { i.second.tam = i.second.b ? i.second.b->bytes() : 0; bytes += i.second.tam; }
+    podar("");
 }
 void imagensAvisar(std::function<void()> f) { std::lock_guard<std::mutex> t(m); avisar = f; }
 void imagensEsperar() { std::unique_lock<std::mutex> t(m); vazio.wait_for(t, std::chrono::seconds(10), [] { return fila.empty() && !ocupados; }); }

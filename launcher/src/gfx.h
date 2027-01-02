@@ -11,10 +11,14 @@ typedef uint32_t Cor;  // 0xAARRGGBB, sem pré-multiplicar
 
 struct Img {
     int w = 0, h = 0;
+    bool opaca = false;  // todos os pontos opacos; só as reduções guardadas dizem, as outras ficam em false
     std::vector<uint32_t> px;  // ARGB pré-multiplicado
+    // Esta imagem já nos tamanhos em que foi desenhada, a usada por último no fim. Ficam aqui, e não numa tabela à parte, para
+    // sumirem junto com ela e nunca servirem a outra. Só a linha que desenha mexe nelas; depois do primeiro desenho px não muda.
+    mutable std::vector<std::shared_ptr<Img>> red;
     Img() {}
     Img(int w, int h, Cor c = 0) : w(w), h(h), px((size_t)w * h, c) {}
-    size_t bytes() const { return px.size() * 4; }
+    size_t bytes() const { size_t n = px.size() * 4; for (auto& r : red) n += r->px.size() * 4; return n; }  // com as reduções
 };
 typedef std::shared_ptr<Img> Bmp;
 
@@ -71,6 +75,14 @@ struct Paint {
     float measureText(const S& s) const;
 };
 
+// Cobertura de um recorte com curva, e em cada linha o trecho [de, ate) em que ela é cheia, onde não há conta a fazer.
+struct Mascara {
+    int x = 0, y = 0, w = 0, h = 0;
+    std::vector<Pt> forma;  // o contorno de onde veio, em pixels
+    std::vector<uint8_t> m;
+    std::vector<std::pair<int, int>> cheio;  // em x da tela
+};
+
 struct Canvas {
     Img* im;
     // Quantos pixels da imagem vale cada unidade do desenho. As telas são sempre pensadas em 1024x600; na TV o quadro é
@@ -93,9 +105,10 @@ struct Canvas {
 
 private:
     int cx0, cy0, cx1, cy1;
-    std::vector<uint8_t> masc;  // vazia = recorte só retangular
-    int mw = 0, mx = 0, my = 0;
+    std::shared_ptr<const Mascara> masc;  // nula = recorte só retangular
     const Path& naTela(const Path& p, Path& tmp) const;
+    void filtrar(const Img& b, const Rect& d, bool suave, Cor tinta);
+    void copiar(const Img& b, int x, int y, Cor tinta);
     void linha(int y, int x0, int x1, const uint8_t* cob, const Paint& p);
     friend struct Raster;
 };
@@ -110,3 +123,6 @@ int numLetras(const S& s);
 Bmp imgLer(const S& arq, int ladoMax);           // lê PNG/JPEG e reduz para caber
 Bmp imgLerMem(const unsigned char* d, int n);
 Bmp imgReduzir(const Img& i, int w, int h);      // média de área
+size_t mascarasBytes();                          // as máscaras de recorte guardadas
+unsigned imgReducoes();                          // muda sempre que uma redução é guardada numa imagem
+int inflar(const char* de, int n, char* para, int cabe);  // zlib; quantos bytes saíram, -1 = estragado

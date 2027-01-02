@@ -10,6 +10,7 @@ Os remendos seguem a licença do programa que modificam:
 | `buildroot/buildroot-2026.11.patch` | GPL-2.0 ou posterior (Buildroot) |
 | `buildroot/package/retroarch/*.patch` | GPL-3.0 (RetroArch) |
 | `buildroot/package/lr-*/*.patch` | a do emulador |
+| `buildroot/driver-m27/mesa.patch` | MIT (Mesa) |
 | `programas/umtprd/umtprd-m27.patch` | GPL-3.0 ou posterior (uMTP-Responder) |
 
 Os textos estão em `licencas/`. O módulo `usb_f_ecm` é compilado do próprio Linux: GPL-2.0.
@@ -22,8 +23,14 @@ Os textos estão em `licencas/`. O módulo `usb_f_ecm` é compilado do próprio 
 | uMTP-Responder | GPL-3.0 ou posterior |
 | RetroArch | GPL-3.0 |
 | SDL2 | zlib |
-| Mesa | MIT, na maior parte |
-| wpa_supplicant | BSD |
+| Mesa, com o remendo de `buildroot/driver-m27`; libdrm | MIT, na maior parte |
+| glibc; libgcc e libstdc++ | LGPL-2.1 ou posterior; GPL-3.0 com a exceção de biblioteca do GCC |
+| alsa-lib; alsa-utils | LGPL-2.1 ou posterior; GPL-2.0 |
+| eudev; kmod; libblkid (util-linux) | GPL-2.0 e LGPL-2.1; LGPL-2.1; LGPL-2.1 ou posterior |
+| exfatprogs; dosfstools | GPL-2.0; GPL-3.0 |
+| FreeType; expat; zlib | FreeType License ou GPL-2.0; MIT; zlib |
+| wpa_supplicant; libnl, dentro dele | BSD; LGPL-2.1 |
+| Lista de certificados `ca-certificates.crt` | MPL-2.0 (Mozilla) |
 | curl; mbedTLS | licença do curl; Apache-2.0 ou GPL-2.0 |
 | Ícones dos sistemas (tema XMB "monochrome" do libretro) | CC BY 4.0 |
 | Fontes Inter, Chakra Petch, Manrope, Pixelify Sans e Share Tech Mono; Roboto | OFL; Apache-2.0 |

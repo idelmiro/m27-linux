@@ -3,6 +3,9 @@
 #include "ui.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <future>
+#include <mutex>
 #include <unistd.h>
 #include "capas.h"
 #include "tema.h"
@@ -22,11 +25,11 @@ static const float TILE = 184, GAP_X = 14, GAP_Y = 20, GRID_TOP = 134, GRID_X0 =
 static const char* const ORDENS[3] = {"Nome", "Mais jogados", "Recentes"};
 static const int APAGAR[4] = {0, 2, 5, 10};
 
-enum { M_INFO, M_CONTROLS, M_HOMESTYLE, M_THEME, M_FILTER, M_BRIGHT, M_VOLUME, M_SCREEN, M_CONTINUE, M_TRANSITION, M_RESCAN, M_REBOOT, M_OFF, M_LEDS, M_LANG, M_SPEAKER, M_HZ, M_WIFI, M_RECEIVE, M_CAPAS, M_CEL,
+enum { M_INFO, M_CONTROLS, M_HOMESTYLE, M_THEME, M_FILTER, M_BRIGHT, M_VOLUME, M_SCREEN, M_CONTINUE, M_TRANSITION, M_RESCAN, M_REBOOT, M_OFF, M_LEDS, M_LANG, M_SPEAKER, M_HZ, M_WIFI, M_RECEIVE, M_CAPAS, M_CEL, M_FULLMENU, M_HIDDEN,
        G_LOOK = 100, G_GAMES, G_SYS, G_POWER };
 static const std::vector<int> MENU_MAIN = {M_VOLUME, M_BRIGHT, G_LOOK, G_GAMES, G_SYS, M_CONTROLS, G_POWER};
 static const std::vector<int> MENU_GROUPS[4] = {
-    {M_THEME, M_HOMESTYLE, M_TRANSITION}, {M_RECEIVE, M_CONTINUE, M_HZ, M_FILTER, M_CAPAS, M_RESCAN}, {M_WIFI, M_CEL, M_LANG, M_SPEAKER, M_LEDS, M_SCREEN, M_INFO}, {M_REBOOT, M_OFF}};
+    {M_THEME, M_HOMESTYLE, M_TRANSITION}, {M_RECEIVE, M_CONTINUE, M_FULLMENU, M_HZ, M_FILTER, M_HIDDEN, M_CAPAS, M_RESCAN}, {M_WIFI, M_CEL, M_LANG, M_SPEAKER, M_LEDS, M_SCREEN, M_INFO}, {M_REBOOT, M_OFF}};
 static const char* const GROUP_NAMES[4] = {"Aparência", "Jogos", "Sistema", "Desligar"};
 
 // ---- estado da tela
@@ -40,14 +43,16 @@ static std::map<S, Cor> coresMedias;
 static int tab = TAB_HOME, sel[NTABS], top[NTABS];
 static std::vector<Entrada> systems;
 static int openSystem = -1, savedSystemSel, savedSystemTop;
-static std::vector<Jogo> systemGames, collGames, savedGames;
+static std::vector<Jogo> systemGames, collGames, savedGames, homeGames, favGames;  // homeGames e favGames: historico e favoritos sem os ocultos
+static std::map<S, int> collCount;
 static S openColl;
 static int savedCollSel;
 static bool grid[NTABS], gridSysRoot = true, destaque;
 static bool slotFocus;
 static int slotSel, deleteArmed = -1;
 static int64_t deleteUntil;
-static bool menuOpen, infoOpen, controlsOpen, blank, fim;
+static bool menuOpen, infoOpen, controlsOpen, blank;
+static int fim;
 static int menuGroup = -1, menuSel, confirmItem = -1;
 static int64_t confirmUntil;
 static std::vector<std::pair<S, S>> info;
@@ -60,14 +65,16 @@ static bool preparando;     // o m27-preparar está trabalhando
 static int64_t prepConfirma;
 static int langSel;
 static Jogo opening;
+static Pedido semSave;      // jogo que não guarda sozinho, esperando o jogador ler o aviso
 static Pedido pedido;
 
-enum { P_NONE, P_GAME, P_ADD, P_COLL };
-enum { A_ADD_MENU = 1, A_REMOVE, A_FAV, A_OPEN, A_RENAME, A_DELETE, A_NEW, A_PIN, A_SORT, A_PIN_UP, A_PIN_DOWN, A_TOGGLE = 100 };
+enum { P_NONE, P_GAME, P_ADD, P_COLL, P_SYS };
+enum { A_ADD_MENU = 1, A_REMOVE, A_FAV, A_OPEN, A_RENAME, A_DELETE, A_NEW, A_PIN, A_SORT, A_PIN_UP, A_PIN_DOWN, A_CLASS, A_HIDE, A_TOGGLE = 100 };
 static int popup, popSel;
 static S popTitle, popColl;
 static std::vector<std::pair<S, int>> popItems;
 static Jogo popGame;
+static int popSis;
 static int64_t popConfirmUntil;
 
 enum { K_CREATE = 1, K_CREATE_ADD, K_RENAME, K_WIFI };
@@ -107,7 +114,7 @@ int uiEspera() {
     for (int64_t x : marcados) m = m < 0 ? max<int64_t>(0, x - t) : min(m, max<int64_t>(0, x - t));
     return (int)m;
 }
-static void toast(const S& m) { aviso = m; avisoAte = agora() + 3500; depois(3550); invalidate(); }
+static void toast(const S& m, int ms = 3500) { aviso = m; avisoAte = agora() + ms; depois(ms + 50); invalidate(); }
 
 // ---- preferências
 static int tema() { return prefInt("tema", CLASSICO); }
@@ -130,8 +137,8 @@ static void applyTheme() {
 static const Colecao* aberta() { int i = openColl.empty() ? -1 : colecaoAchar(openColl); return i < 0 ? nullptr : &colecoes[i]; }
 static const std::vector<Jogo>* gameList() {
     switch (tab) {
-        case TAB_HOME: return &historico;
-        case TAB_FAVS: return &favoritos;
+        case TAB_HOME: return &homeGames;
+        case TAB_FAVS: return &favGames;
         case TAB_SYSTEMS: return openSystem >= 0 ? &systemGames : nullptr;
         case TAB_COLL: return !openColl.empty() ? &collGames : nullptr;
         default: return &savedGames;
@@ -183,12 +190,21 @@ static void sortGames(std::vector<Jogo>& l) {
     });
 }
 static void lerSistema() { systemGames = openSystem >= 0 ? listarJogos(openSystem, filtro()) : std::vector<Jogo>(); sortGames(systemGames); }
+static void lerVistos() {
+    homeGames.clear();
+    favGames.clear();
+    for (auto& g : historico) if (visivel(g)) homeGames.push_back(g);
+    for (auto& g : favoritos) if (visivel(g)) favGames.push_back(g);
+}
 static void refresh() {
+    lerVistos();
+    collCount.clear();
+    for (auto& k : colecoes) collCount[k.nome] = colecaoContar(k);
     systems = listarSistemas(filtro());
     if (openSystem >= 0) {
         bool tem = false;
         for (auto& e : systems) tem |= e.sis == openSystem;
-        if (!tem) openSystem = -1;
+        if (!tem) { openSystem = -1; sel[TAB_SYSTEMS] = savedSystemSel; top[TAB_SYSTEMS] = savedSystemTop; }
         lerSistema();
     }
     const Colecao* c = aberta();
@@ -249,7 +265,10 @@ static void jumpLetter() {
 
 static void launch(const Jogo& g, int modo) {
     if (pedido.tipo != Pedido::NADA) return;
-    pedido.tipo = Pedido::JOGO; pedido.jogo = g; pedido.modo = modo;
+    Pedido p;
+    p.tipo = Pedido::JOGO; p.jogo = g; p.modo = modo;
+    if (sistemas[g.sis].semAuto && !sistemas[g.sis].port) { semSave = p; invalidate(); }  // DS, PSP e Dreamcast
+    else pedido = p;
 }
 static void move(int d) {
     int n = itemCount();
@@ -275,6 +294,8 @@ static void openCollection(const S& nome) {
 
 static void popStart(int k, const S& t) { popup = k; popTitle = t; popItems.clear(); popSel = 0; popConfirmUntil = 0; }
 static void popAdd(const S& l, int a) { popItems.push_back({l, a}); }
+static const char* classe(bool exp) { return exp ? "Experimental" : "Compatível"; }
+static void popClasse(bool exp) { popAdd(F("Classificação: %s  ›  %s", T(classe(exp)), T(classe(!exp))), A_CLASS); }
 static void openGameMenu(const Jogo& g0) {
     Jogo g = g0;
     popStart(P_GAME, g.nome);
@@ -283,6 +304,16 @@ static void openGameMenu(const Jogo& g0) {
     if (tab == TAB_COLL && !openColl.empty()) popAdd(F("Remover de “%s”", openColl.c_str()), A_REMOVE);
     popAdd(T(favorito(g.caminho) ? "Tirar dos favoritos" : "Adicionar aos favoritos"), A_FAV);
     if (tab == TAB_SYSTEMS && openSystem >= 0) popAdd(F("Ordenar por: %s  ›  %s", T(ORDENS[ordem()]), T(ORDENS[(ordem() + 1) % 3])), A_SORT);
+    popClasse(experimental(g));
+    popAdd(T(oculto(g) ? "Deixar de ocultar o jogo" : "Ocultar o jogo"), A_HIDE);
+    invalidate();
+}
+static void openSysMenu(int sis) {
+    popStart(P_SYS, sistemas[sis].nome);
+    popSis = sis;
+    popAdd(T("Abrir"), A_OPEN);
+    popClasse(experimental(sis));
+    popAdd(T(oculto(sis) ? "Deixar de ocultar o sistema" : "Ocultar o sistema"), A_HIDE);
     invalidate();
 }
 static void openAddMenu() {
@@ -305,11 +336,25 @@ static void openCollMenu(const S& nome) {
     popAdd(T("Apagar coleção"), A_DELETE);
     invalidate();
 }
+static const char* const CLASSE_FALHOU = "Não foi possível gravar a classificação. Nada mudou.";
+static void favoritar(const Jogo& g) {
+    toast(T(favoritoTrocar(g) ? "Adicionado aos favoritos" : "Removido dos favoritos"));
+    lerVistos();
+    clamp();
+}
 static bool popConfirming() { return popConfirmUntil > agora(); }
 static void selecionarColecao(const S& n) { int i = colecaoAchar(n); if (i >= 0 && openColl.empty()) sel[TAB_COLL] = i; clampAll(); }
 
+static void abrirSistema(int i) {
+    savedSystemSel = sel[TAB_SYSTEMS]; savedSystemTop = top[TAB_SYSTEMS];
+    openSystem = systems[i].sis;
+    lerSistema();
+    sel[TAB_SYSTEMS] = top[TAB_SYSTEMS] = 0;
+    invalidate();
+}
 static void popAction(int act) {
     Jogo g = popGame;
+    const bool sis = popup == P_SYS;
     switch (act) {
         case A_ADD_MENU: openAddMenu(); return;
         case A_REMOVE:
@@ -319,11 +364,29 @@ static void popAction(int act) {
             return;
         case A_FAV:
             popup = P_NONE;
-            toast(T(favoritoTrocar(g) ? "Adicionado aos favoritos" : "Removido dos favoritos"));
-            clamp();
+            favoritar(g);
             return;
+        case A_CLASS: {
+            popup = P_NONE;
+            const bool exp = !(sis ? experimental(popSis) : experimental(g));
+            if (sis ? classificar(popSis, exp) : classificar(g, exp)) toast(F("%s: %s", sis ? sistemas[popSis].nome.c_str() : g.nome.c_str(), T(classe(exp))));
+            else toast(T(CLASSE_FALHOU));
+            return;
+        }
+        case A_HIDE: {
+            popup = P_NONE;
+            const bool sim = !(sis ? oculto(popSis) : oculto(g));
+            if (!(sis ? ocultar(popSis, sim) : ocultar(g, sim))) { toast(T(CLASSE_FALHOU)); return; }
+            refresh();
+            toast(T(!sim ? "Voltou a aparecer" : mostrarOcultos() ? "Oculto. Ainda aparece porque Mostrar ocultos está ligado." : "Oculto. Para ver de novo: START › Jogos › Mostrar ocultos."), 5000);
+            return;
+        }
         case A_NEW: popup = P_NONE; openKeyboard(K_CREATE_ADD, T("Nome da nova coleção"), "", g, ""); return;
-        case A_OPEN: popup = P_NONE; openCollection(popColl); return;
+        case A_OPEN:
+            popup = P_NONE;
+            if (!sis) openCollection(popColl);
+            else if (sysRoot() && sel[tab] < (int)systems.size()) abrirSistema(sel[tab]);
+            return;
         case A_SORT:
             popup = P_NONE;
             prefPor("ordem", (ordem() + 1) % 3);
@@ -599,7 +662,7 @@ static void adjust(int item, int d) {
         case M_FILTER: {
             prefPor("colecao", !prefInt("colecao", 1));
             int n = 0;
-            for (auto& g : todos()) n += emAlguma(g);
+            for (auto& g : todos()) n += emAlguma(g) && visivel(g);
             toast(filtro() ? F("Sistemas mostra só os jogos das coleções (%d)", n) : S(T("Sistemas mostra todos os jogos")));
             refresh();
             break;
@@ -607,6 +670,8 @@ static void adjust(int item, int d) {
         case M_BRIGHT: brilhoPor(brilho() + d); break;
         case M_VOLUME: volumePor(volume() + d); break;
         case M_CONTINUE: prefPor("continuar", !uiContinuar()); break;
+        case M_FULLMENU: prefPor("menu_completo", !prefInt("menu_completo", 0)); break;
+        case M_HIDDEN: prefPor("ocultos", !mostrarOcultos()); refresh(); break;
         case M_LANG: idiomaEscolher((idioma() + p + NIDIOMAS) % NIDIOMAS); break;
         case M_LEDS: ledsPor(!leds()); break;
         case M_SPEAKER: falantePor(!falante()); break;
@@ -696,6 +761,8 @@ static std::pair<S, S> menuItem(int i) {
         case M_BRIGHT: return {T("Brilho"), set(F("%d de %d", brilho(), BRILHO_MAX))};
         case M_VOLUME: return {T("Volume"), set(F("%d de %d", volume(), VOL_MAX))};
         case M_CONTINUE: return {T("Salvar ao sair do jogo"), lig(uiContinuar())};
+        case M_FULLMENU: return {T("Menu completo no jogo"), lig(prefInt("menu_completo", 0))};
+        case M_HIDDEN: return {T("Mostrar ocultos"), lig(mostrarOcultos())};
         case M_LANG: return {T("Idioma"), set(NOMES_IDIOMA[idioma()])};
         case M_LEDS: return {T("LEDs dos analógicos"), T(leds() ? "Ligados" : "Desligados")};
         case M_SPEAKER: return {T("Alto-falante"), lig(falante())};
@@ -716,7 +783,7 @@ static std::pair<S, S> menuItem(int i) {
 
 static void slotKey(Tecla k) {
     Jogo g = selected();
-    std::vector<int> ls = g.ok() ? saves(g).n : std::vector<int>();
+    std::vector<int> ls = g.ok() ? saveLista(g) : std::vector<int>();
     int n = (int)ls.size();
     if (!n) { slotFocus = false; invalidate(); return; }
     slotSel = min(slotSel, n - 1);
@@ -726,11 +793,13 @@ static void slotKey(Tecla k) {
         case K_DIR: slotSel = (slotSel + 1) % n; break;
         case K_CIMA: if (slotSel >= 4) slotSel -= 4; break;
         case K_BAIXO: if (slotSel + 4 < n) slotSel += 4; else if (slotSel / 4 < (n - 1) / 4) slotSel = n - 1; break;
-        case K_A: launch(g, SLOT_BASE + num); break;
+        case K_A: launch(g, num == AUTO ? RESUME : SLOT_BASE + num); break;
         case K_X:
+            if (num == AUTO) { toast(T("O save automático não se apaga por aqui.")); break; }
             if (deleteArmed == slotSel && agora() < deleteUntil) {
-                saveApagar(g, num);
                 deleteArmed = -1;
+                if (!saveOrdemLer()) { toast(T(SEM_ORDEM_TXT)); break; }
+                saveApagar(g, num);
                 imagensEsquecer();
                 toast(F("Espaço %d apagado", num));
                 if (slotSel >= n - 1) slotSel = max(0, n - 2);
@@ -752,11 +821,7 @@ static bool temEstado(const Jogo& g) { return saves(g).autom || !saves(g).n.empt
 static void pressA() {
     if (sysRoot()) {
         if (sel[tab] >= (int)systems.size()) return;
-        savedSystemSel = sel[tab]; savedSystemTop = top[tab];
-        openSystem = systems[sel[tab]].sis;
-        lerSistema();
-        sel[tab] = top[tab] = 0;
-        invalidate();
+        abrirSistema(sel[tab]);
         return;
     }
     if (tab == TAB_COLL && openColl.empty()) {
@@ -773,9 +838,11 @@ static void pressX() {
     Jogo g = selected();
     if (!g.ok()) return;
     if (!temEstado(g)) toast(T("Nenhum save para continuar ainda."));
+    else if (saveOrdemLer(); saveUltimo(g) == SEM_ORDEM) toast(T(SEM_ORDEM_TXT));
     else { int u = saveUltimo(g); launch(g, u == AUTO ? RESUME : SLOT_BASE + u); }
 }
 static void pressOptions() {
+    if (sysRoot()) { if (sel[tab] < (int)systems.size()) openSysMenu(systems[sel[tab]].sis); return; }
     if (tab == TAB_COLL && openColl.empty()) { if (sel[tab] < (int)colecoes.size()) openCollMenu(colecoes[sel[tab]].nome); return; }
     Jogo g = selected();
     if (g.ok()) openGameMenu(g);
@@ -808,6 +875,13 @@ void uiTecla(Tecla k) {
         invalidate();
         return;
     }
+    if (semSave.tipo != Pedido::NADA) {
+        if (k != K_A && k != K_B) return;
+        if (k == K_A) pedido = semSave;
+        semSave = Pedido();
+        invalidate();
+        return;
+    }
     if (kbOpen) return kbKey(k);
     if (popup != P_NONE) return popKey(k);
     if (wifiOpen) return wifiKey(k);
@@ -834,8 +908,7 @@ void uiTecla(Tecla k) {
         case K_Y: {
             Jogo g = selected();
             if (!g.ok()) break;
-            toast(T(favoritoTrocar(g) ? "Adicionado aos favoritos" : "Removido dos favoritos"));
-            clamp();
+            favoritar(g);
             break;
         }
         case K_START: openMenu(); break;
@@ -852,7 +925,22 @@ void uiTecla(Tecla k) {
 
 // ------------------------------------------------------------------ desenho
 
+// Forma larga de cor cheia: só as pontas têm curva. O miolo é preenchido direto, sem calcular a cobertura de cada ponto.
+static bool larga(Canvas& c, const Rect& r, float rx) {
+    const float p = ceilf(max(rx, 12.f)) + 1;
+    if (c.e != 1 || th.id == LUME || paint.estilo != FILL || paint.shader || r.r - r.l < 2 * p + 40) return false;  // o LUME tem borda em volta de tudo
+    for (float v : {r.l, r.t, r.r, r.b}) if (v != floorf(v)) return false;
+    th.shape(caminho, r.l, r.t, r.r, r.b, rx);
+    for (float x : {r.l, r.r - p}) {
+        Canvas k = c;  // com o recorte que já houver
+        k.recorte(x, r.t, x + p, r.b);
+        k.drawPath(caminho, paint);
+    }
+    c.drawRect(r.l + p, r.t, r.r - p, r.b, paint);
+    return true;
+}
 static void shape(Canvas& c, const Rect& r, float rx) {
+    if (larga(c, r, rx)) return;
     th.shape(caminho, r.l, r.t, r.r, r.b, rx);
     c.drawPath(caminho, paint);
     if (th.id == LUME && paint.estilo == FILL && !paint.shader && (paint.cor == th.panel || paint.cor == th.surface)) {
@@ -915,11 +1003,15 @@ static Cor orbeColorFor(const Jogo& g) {
     for (uint32_t p : b->px) { r += p >> 16 & 255; v += p >> 8 & 255; a += p & 255; }
     return coresMedias[key] = 0xFF000000 | (Cor)(r / n) << 16 | (Cor)(v / n) << 8 | (Cor)(a / n);
 }
+static Img neonTv;
 static void drawBackdrop(Canvas& c) {
     Rect t;
     t.set(0, 0, W, H);
     if (th.id == NEON && c.e == 1) c.im->px = th.neon->px;
-    else if (th.id == NEON) c.drawBitmap(*th.neon, t);
+    else if (th.id == NEON) {  // na TV, ampliado uma vez só
+        if (neonTv.w != c.im->w || neonTv.h != c.im->h) { c.drawBitmap(*th.neon, t); neonTv = Img(c.im->w, c.im->h); neonTv.px = c.im->px; }
+        else c.im->px = neonTv.px;
+    }
     else if (th.id == LUME) c.drawBitmap(*(menuOpen ? th.camp : tab == TAB_HOME ? th.lake : th.cave), t, false);
     else if (th.id == ORBE) {
         Cor col = orbeColorFor(tab == TAB_HOME || gameList() ? selected() : Jogo());
@@ -991,6 +1083,8 @@ static S played(const Jogo& g) {
     if (!t || (!t->ms && !t->ordem)) return T("Nunca jogado");
     return t->ms >= 60000 ? F("Jogado por %s", duracao(t->ms).c_str()) : S(T("Já jogado"));
 }
+static S selo(bool exp, bool ocu) { return !exp && !ocu ? S() : S(" · ") + (exp ? T("Experimental") : "") + (exp && ocu ? " · " : "") + (ocu ? T("Oculto") : ""); }
+static S selo(const Jogo& g) { return selo(experimental(g), oculto(g)); }
 static S jogadoHist(const Jogo& g) { return tempoDe(g.caminho) ? played(g) : S(T("Já jogado")); }  // está nos recentes: já foi aberto
 
 static void setas(Canvas& c, bool esq, bool dir, float xe, float xd, float y) {
@@ -1001,15 +1095,15 @@ static void setas(Canvas& c, bool esq, bool dir, float xe, float xd, float y) {
 }
 
 static void drawHomeRow(Canvas& c) {
-    int first = top[tab], n = (int)historico.size();
+    int first = top[tab], n = (int)homeGames.size();
     float x = 32, bottom = 428;
     for (int i = first; i < n && i < first + HOME_VISIBLE; i++) {
         bool on = i == sel[tab];
         float size = on ? 300 : 200;
-        drawTile(c, historico[i], x, bottom - size, size, on, on ? 13 : 10);
+        drawTile(c, homeGames[i], x, bottom - size, size, on, on ? 13 : 10);
         x += size + 20;
     }
-    const Jogo& g = historico[sel[tab]];
+    const Jogo& g = homeGames[sel[tab]];
     setas(c, first > 0, first + HOME_VISIBLE < n, 10, W - 22, bottom - 90);
     paint.setFakeBoldText(true);
     paint.setTextSize(30);
@@ -1018,7 +1112,7 @@ static void drawHomeRow(Canvas& c) {
     paint.setFakeBoldText(false);
     paint.setTextSize(16);
     paint.setColor(th.text2);
-    c.drawText(ellipsize(label(g) + " · " + jogadoHist(g), W - 64), 32, 502, paint);
+    c.drawText(ellipsize(label(g) + selo(g) + " · " + jogadoHist(g), W - 64), 32, 502, paint);
     if (saves(g).autom) { paint.setColor(th.accent); c.drawText(T("Estado salvo disponível"), 32, 528, paint); }
 }
 
@@ -1058,10 +1152,21 @@ static float heroButton(Canvas& c, float x, float y, const S& key, const S& lab,
     paint.setFakeBoldText(false);
     return x + w;
 }
-static void drawHomeHero(Canvas& c) {
-    const Jogo& g = historico[sel[tab]];
-    float top0 = 64, bottom = H - 44;
-    if (Bmp b = heroBackground(g)) {
+// A arte no tamanho da tela com os dois degradês, pronta para copiar. Vale enquanto for a mesma imagem, no mesmo tema e na
+// mesma tela. A imagem é lembrada sem ser segurada na memória, e uma nova no mesmo endereço não passa por ela.
+static struct { Img im; std::weak_ptr<Img> de; bool tem = false, arte = false, menu = false; int tema = -1; Cor orbe = 0; } heroi;
+static void drawHeroFundo(Canvas& c, const Jogo& g, float top0, float bottom) {
+    const Bmp b = heroBackground(g);
+    // arte escolhida pelo jogador aparece mais que a foto do save ou a capa borrada
+    const bool arte = imagem(FUNDO, g.caminho, g) != nullptr;
+    const int y0 = (int)lroundf(top0 * c.e), h0 = (int)lroundf(bottom * c.e) - y0, w0 = c.im->w;
+    uint32_t* tela = &c.im->px[(size_t)y0 * w0];
+    const size_t n = (size_t)w0 * h0;
+    if (heroi.im.w == w0 && heroi.im.h == h0 && heroi.tem == !!b && (!b || heroi.de.lock() == b) && heroi.arte == arte && heroi.tema == th.id && heroi.orbe == orbeColor && heroi.menu == menuOpen) {
+        memcpy(tela, heroi.im.px.data(), n * 4);
+        return;
+    }
+    if (b) {
         float ah = bottom - top0, sc = max(W / b->w, ah / b->h), w = b->w * sc, h = b->h * sc;
         Rect d;
         d.set((W - w) / 2, top0 + (ah - h) / 2, (W + w) / 2, top0 + (ah + h) / 2);
@@ -1070,20 +1175,26 @@ static void drawHomeHero(Canvas& c) {
         c.semRecorte();
     }
     Cor base = th.bg & 0xFFFFFF;
-    // arte escolhida pelo jogador aparece mais que a foto do save ou a capa borrada
-    const bool arte = imagem(FUNDO, g.caminho, g) != nullptr;
     paint.setShader(degradeLinear(0, 0, W, 0, {0xF2000000 | base, (arte ? 0xB8000000 : 0xD8000000) | base, (arte ? 0x30000000 : 0x70000000) | base}, {0, .6f, 1}));
     c.drawRect(0, top0, W, bottom, paint);
     paint.setShader(degradeLinear(0, 340, 0, bottom, {base, 0xF5000000 | base}));
     c.drawRect(0, 340, W, bottom, paint);
     paint.setShader(nullptr);
+    if (heroi.im.w != w0 || heroi.im.h != h0) heroi.im = Img(w0, h0);
+    memcpy(heroi.im.px.data(), tela, n * 4);
+    heroi.de = b; heroi.tem = !!b; heroi.arte = arte; heroi.tema = th.id; heroi.orbe = orbeColor; heroi.menu = menuOpen;
+}
+static void drawHomeHero(Canvas& c) {
+    const Jogo& g = homeGames[sel[tab]];
+    const float top0 = 64, bottom = H - 44;
+    drawHeroFundo(c, g, top0, bottom);
 
     float cs = 240, cx = 40, cy = 96;
     drawTile(c, g, cx, cy, cs, true, 14);
     float tx = cx + cs + 36, mw = W - tx - 40;
     paint.setTextSize(17);
     paint.setColor(th.accent);
-    c.drawText(ellipsize(label(g) + "  ·  " + jogadoHist(g), mw), tx, cy + 24, paint);
+    c.drawText(ellipsize(label(g) + selo(g) + "  ·  " + jogadoHist(g), mw), tx, cy + 24, paint);
     float ny = cy + 74;
     paint.setTextSize(36);
     paint.setFakeBoldText(true);
@@ -1095,7 +1206,7 @@ static void drawHomeHero(Canvas& c) {
     if (tem) {
         paint.setTextSize(17);
         paint.setColor(th.text2);
-        c.drawText(ultimo == AUTO ? S(T("Save automático de onde parou")) : F("Último save: Espaço %d", ultimo), tx, ny + 4, paint);
+        c.drawText(ultimo == SEM_ORDEM ? S(T(SEM_ORDEM_TXT)) : ultimo == AUTO ? S(T("Save automático de onde parou")) : F("Último save: Espaço %d", ultimo), tx, ny + 4, paint);
         ny += 30;
     }
     float by = min(max(ny + 16, cy + 170), bottom - 144 - 18 - 58);
@@ -1103,17 +1214,48 @@ static void drawHomeHero(Canvas& c) {
     if (tem) heroButton(c, bx + 14, by, "X", T("Continuar"), false);
 
     float ss = 144, gap = 16, sy = bottom - ss - 18, x = 40;
-    int first = top[tab], n = (int)historico.size();
-    for (int i = first; i < n && i < first + STRIP_VISIBLE; i++) { drawTile(c, historico[i], x, sy, ss, i == sel[tab], 10); x += ss + gap; }
+    int first = top[tab], n = (int)homeGames.size();
+    for (int i = first; i < n && i < first + STRIP_VISIBLE; i++) { drawTile(c, homeGames[i], x, sy, ss, i == sel[tab], 10); x += ss + gap; }
     setas(c, first > 0, first + STRIP_VISIBLE < n, 14, W - 26, sy + ss / 2 + 9);
 }
 
-static Bmp sysIcon(const S& nome) {
-    static std::map<S, Bmp> m;
-    auto it = m.find(nome);
-    if (it != m.end()) return it->second;
+static std::mutex iconesTrava;
+static std::map<S, Bmp> icones;
+static Bmp sysIcon(const S& nome, float e) {
+    {
+        std::lock_guard<std::mutex> l(iconesTrava);
+        auto it = icones.find(nome);
+        if (it != icones.end()) return it->second;
+    }
     const Dado* d = dado(nome + ".png");
-    return m[nome] = d ? imgLerMem(d->ini, (int)(d->fim - d->ini)) : nullptr;
+    Bmp b = d ? imgLerMem(d->ini, (int)(d->fim - d->ini)) : nullptr;
+    if (b) {  // já no tamanho da grade: a redução fica guardada na imagem antes de a outra linha poder vê-la
+        Img t((int)ceilf(96 * e), (int)ceilf(96 * e));
+        Rect r;
+        r.set(0, 0, 96, 96);
+        Canvas(&t, e).drawBitmap(*b, r);
+    }
+    std::lock_guard<std::mutex> l(iconesTrava);
+    return icones.emplace(nome, b).first->second;  // se a outra linha leu o mesmo enquanto isso, vale o dela
+}
+// Lê e reduz em outra linha os ícones que ainda não apareceram: cinco de uma vez, ao rolar a grade, atrasavam a imagem.
+static void iconesAdiantar(float e) {
+    static std::future<void> lendo;
+    if (lendo.valid()) return;
+    std::vector<S> nomes;
+    for (auto& s : systems) nomes.push_back(sistemas[s.sis].icone);
+    lendo = std::async(std::launch::async, [nomes, e] { for (auto& n : nomes) sysIcon(n, e); });
+}
+// O fundo de um cartão de Sistemas. Só as pontas têm canto: o miolo é preenchido direto, sem calcular a cobertura de cada ponto.
+static void cartao(Canvas& c, float x, float y) {
+    static const float PONTA = 16;
+    if (c.e != 1 || th.id == LUME) { marca(c, x, y, x + TILE, y + TILE, 10, th.surface); return; }  // o LUME tem borda em volta de tudo
+    for (float y0 : {y, y + TILE - PONTA}) {
+        c.recorte(x, y0, x + TILE, y0 + PONTA);
+        marca(c, x, y, x + TILE, y + TILE, 10, th.surface);
+        c.semRecorte();
+    }
+    c.drawRect(x, y + PONTA, x + TILE, y + TILE - PONTA, paint);
 }
 static void drawGrid(Canvas& c, int n) {
     bool raiz = sysRoot();
@@ -1124,8 +1266,8 @@ static void drawGrid(Canvas& c, int n) {
         bool on = i == sel[tab];
         if (!raiz) { drawTile(c, gameAt(i), x, y, TILE, on, 10); continue; }
         const Sistema& s = sistemas[systems[i].sis];
-        marca(c, x, y, x + TILE, y + TILE, 10, th.surface);
-        if (Bmp ic = sysIcon(s.icone)) {
+        cartao(c, x, y);
+        if (Bmp ic = sysIcon(s.icone, c.e)) {
             Rect d;
             d.set(x + (TILE - 96) / 2, y + 22, x + (TILE + 96) / 2, y + 118);
             c.drawBitmap(*ic, d, true, on ? th.accent : th.text);
@@ -1137,7 +1279,9 @@ static void drawGrid(Canvas& c, int n) {
         paint.setFakeBoldText(false);
         paint.setTextSize(14);
         paint.setColor(th.text2);
-        centro(c, jogosTxt(systems[i].count), x + TILE / 2, y + TILE - 14);
+        S pe = jogosTxt(systems[i].count), se = selo(experimental(systems[i].sis), oculto(systems[i].sis));
+        if (!se.empty()) { pe += se; if (larg(pe) > TILE - 12) pe = ellipsize(se.substr(S(" · ").size()), TILE - 12); }  // sem espaço, o selo diz mais que a conta
+        centro(c, pe, x + TILE / 2, y + TILE - 14);
         if (on) {
             rect.set(x + 1.5f, y + 1.5f, x + TILE - 1.5f, y + TILE - 1.5f);
             paint.setStyle(STROKE); paint.setStrokeWidth(3); paint.setColor(th.accent);
@@ -1147,6 +1291,7 @@ static void drawGrid(Canvas& c, int n) {
     }
     int rows = (n + GRID_COLS - 1) / GRID_COLS;
     if (rows > GRID_ROWS) barra(c, W - 14, GRID_TOP, GRID_ROWS, rows, (float)(top[tab] / GRID_COLS) / (rows - GRID_ROWS));
+    if (raiz) iconesAdiantar(c.e);
 }
 
 static void drawCover(Canvas& c, const Jogo& g) {
@@ -1170,12 +1315,15 @@ static void drawCover(Canvas& c, const Jogo& g) {
     paint.setColor(th.text);
     float ty = y0 + bh + 30;
     for (auto& l : wrap(g.nome, bw, 2)) { c.drawText(l, x0, ty, paint); ty += 24; }
-    if (tab != TAB_SYSTEMS) { paint.setTextSize(15); paint.setColor(th.text2); c.drawText(label(g), x0, ty, paint); }
+    S pe = tab != TAB_SYSTEMS ? label(g) : S(), s = selo(g);
+    if (pe.empty() && !s.empty()) s.erase(0, S(" · ").size());
+    if (!(pe += s).empty()) { paint.setTextSize(15); paint.setColor(th.text2); c.drawText(ellipsize(pe, bw), x0, ty, paint); }
 }
 
 static void drawSlots(Canvas& c, const Jogo& g) {
     float x0 = 470, y0 = LIST_TOP, cw = 122, gap = 12, hh = cw * 3 / 4, ch = hh + 52;
-    const auto& ls = saves(g).n;
+    const auto ls = saveLista(g);
+    const int ultimo = saveUltimo(g);
     int n = (int)ls.size(), rows = (n + 3) / 4, first = max(0, min((slotFocus ? slotSel / 4 : 0) - 1, rows - 2));
     for (int i = first * 4; i < min(n, first * 4 + SLOTS); i++) {
         int k = i - first * 4;
@@ -1184,7 +1332,7 @@ static void drawSlots(Canvas& c, const Jogo& g) {
         marca(c, x, y, x + cw, y + hh, 8, th.surface);
         S f = saveFoto(g, ls[i]);
         if (Bmp b = imagem(FOTO, f, g, f)) { rect.set(x, y, x + cw, y + hh); c.drawBitmap(*b, rect); }
-        if (i == 0) {
+        if (i == 0 && ultimo != SEM_ORDEM) {
             paint.setTextSize(12);
             paint.setFakeBoldText(true);
             S tag = th.up(T("Último"));
@@ -1201,7 +1349,7 @@ static void drawSlots(Canvas& c, const Jogo& g) {
         }
         paint.setTextSize(15);
         paint.setColor(on ? th.text : th.rowText);
-        c.drawText(F("Espaço %d", ls[i]), x + 2, y + hh + 20, paint);
+        c.drawText(ls[i] == AUTO ? S(T("Automático")) : F("Espaço %d", ls[i]), x + 2, y + hh + 20, paint);
     }
     if (rows > 2) {
         paint.setTextSize(13);
@@ -1266,7 +1414,7 @@ static void drawContent(Canvas& c) {
         case TAB_SYSTEMS:
             if (openSystem < 0) {
                 titulo = T("Sistemas") + modo;
-                vazio = T(filtro() ? "Nenhum jogo das coleções encontrado. START › Jogos › Sistemas mostra › Todos os jogos." : "Pasta vazia.");
+                vazio = T(filtro() ? "Nenhum jogo das coleções encontrado. START › Jogos › Sistemas mostra › Todos os jogos." : !todos().empty() ? "Está tudo oculto. Para ver: START › Jogos › Mostrar ocultos." : "Pasta vazia.");
             } else {
                 titulo = sistemas[openSystem].nome + "  ·  " + jogosTxt((int)systemGames.size()) + modo + (ordem() ? S("  ·  ") + T(ORDENS[ordem()]) : S());
                 vazio = T("Pasta vazia.");
@@ -1290,7 +1438,7 @@ static void drawContent(Canvas& c) {
     }
     Jogo g = selected();
     if (g.ok() && tab != TAB_SAVES && tab != TAB_HOME) {
-        S d = gridOn() ? g.nome : played(g) + (saves(g).autom ? S(" · ") + T("Estado salvo disponível") : S());
+        S d = gridOn() ? g.nome + selo(g) : played(g) + (saves(g).autom ? S(" · ") + T("Estado salvo disponível") : S());
         paint.setTextSize(16);
         paint.setColor(th.text2);
         direita(c, ellipsize(d, W - 104 - larg(titulo)), W - 32, 104);
@@ -1318,9 +1466,9 @@ static void drawContent(Canvas& c) {
             marca(c, 24, y + 8, 29, y + ROW_H - 14, 2.5f, tab == TAB_SAVES && slotFocus ? th.text2 : th.accent);
         }
         S left, right;
-        if (sysRoot()) { left = sistemas[systems[i].sis].nome; right = jogosTxt(systems[i].count); }
+        if (sysRoot()) { left = sistemas[systems[i].sis].nome; right = jogosTxt(systems[i].count) + selo(experimental(systems[i].sis), oculto(systems[i].sis)); }
         else if (tab == TAB_COLL && openColl.empty()) {
-            if (i < (int)colecoes.size()) { left = colecoes[i].nome; fav = fixada(left); right = jogosTxt((int)colecoes[i].chaves.size()); }
+            if (i < (int)colecoes.size()) { left = colecoes[i].nome; fav = fixada(left); right = jogosTxt(collCount[left]); }
             else left = T("+ Nova coleção");
         } else {
             Jogo gi = gameAt(i);
@@ -1377,6 +1525,7 @@ static void drawFooter(Canvas& c) {
         if (!prep.erro.empty()) h = {{"A", prep.erro != "abrir" ? "Tentar de novo" : agora() < prepConfirma ? "Aperte A de novo para apagar" : "Apagar e criar de novo"}};
         else if (prep.etapa > PREP_ETAPAS) h = {{"A", "Continuar"}};
     }
+    else if (semSave.tipo != Pedido::NADA) h = {{"A", "Jogar"}, {"B", "Voltar"}};
     else if (kbOpen) h = {{"A", "Digitar"}, {"B", "Apagar"}, {"START", "OK"}};
     else if (popup) h = {{"A", "Escolher"}, {"B", "Voltar"}};
     else if (wifiOpen) {
@@ -1396,31 +1545,36 @@ static void drawFooter(Canvas& c) {
         h.push_back({"A", gr ? "Abrir" : "Escolher"});
         if ((!gr && menuFrac(menuSel) >= 0) || menuSel == M_THEME || menuSel == M_LANG || menuSel == M_HOMESTYLE) h.push_back({"‹ ›", "Mudar"});
         h.push_back({"B", menuGroup >= 0 ? "Voltar" : "Fechar"});
-    } else if (tab == TAB_SAVES && slotFocus) h = {{"A", "Carregar"}, {"X", "Apagar"}, {"B", "Voltar"}};
-    else {
+    } else if (tab == TAB_SAVES && slotFocus) {
+        const auto ls = saveLista(selected());
+        h = {{"A", "Carregar"}, {"B", "Voltar"}};
+        if (slotSel < (int)ls.size() && ls[slotSel] != AUTO) h.insert(h.begin() + 1, {"X", "Apagar"});
+    } else {
         Jogo g = selected();
         bool tem = g.ok() && tab != TAB_SAVES && temEstado(g), dentro = (tab == TAB_SYSTEMS && openSystem >= 0) || (tab == TAB_COLL && !openColl.empty());
         if (tab == TAB_COLL && openColl.empty()) {
             if (sel[tab] >= (int)colecoes.size()) h.push_back({"A", "Criar"});
             else h = {{"A", "Abrir"}, {"L2/R2", "Opções"}};
-        } else if (sysRoot()) { if (itemCount()) h.push_back({"A", "Abrir"}); }
+        } else if (sysRoot()) { if (itemCount()) h = {{"A", "Abrir"}, {"L2/R2", "Opções"}}; }
         else if (tab == TAB_SAVES) { if (g.ok()) h.push_back({"A", "Ver saves"}); }
         else if (g.ok()) {
             h.push_back({"A", tem ? "Novo jogo" : "Jogar"});
             if (tem) h.push_back({"X", "Continuar"});
         }
-        if (dentro) { if (g.ok() && h.size() < 2) h.push_back({"L2/R2", "Opções"}); h.push_back({"B", "Voltar"}); }
-        else if (g.ok() && tab != TAB_SAVES && h.size() < 2) h.push_back({"L2/R2", "Opções"});
-        if (h.size() < 3) h.push_back({"START", "Menu"});
+        if (g.ok()) h.push_back({"L2/R2", "Opções"});
+        if (dentro) h.push_back({"B", "Voltar"});
+        h.push_back({"START", "Menu"});
     }
     float tot = 0;
     for (auto& d : h) tot += pill(nullptr, 0, d) + 18;
+    while (h.size() > 1 && tot - 18 > W - 48) { tot -= pill(nullptr, 0, h.back()) + 18; h.pop_back(); }  // o que sobra é o START
     float x = max(24.f, W - 24 - tot + 18);
     for (auto& d : h) x = pill(&c, x, d) + 18;
 }
 
 // ---- janelas
 
+static void escurecer(Canvas& c) { paint.setColor(th.scrim); c.drawRect(0, 0, W, H - 44, paint); }  // o rodapé diz o que os botões fazem: fica legível
 static Rect janela(Canvas& c, float cw, float ch, const S& titulo) {
     float x0 = (W - cw) / 2, y0 = (H - 44 - ch) / 2;
     Rect r;
@@ -1502,8 +1656,7 @@ static void drawInfo(Canvas& c) {
     }
 }
 static void drawMenu(Canvas& c) {
-    paint.setColor(th.scrim);
-    c.drawRect(0, 0, W, H, paint);
+    escurecer(c);
     if (infoOpen) return drawInfo(c);
     if (controlsOpen) return drawControls(c);
     auto items = menuList();
@@ -1585,8 +1738,7 @@ static void drawMenu(Canvas& c) {
 }
 static void drawWifi(Canvas& c) {
     static const int VIS = 7;
-    paint.setColor(th.scrim);
-    c.drawRect(0, 0, W, H, paint);
+    escurecer(c);
     const float cw = 660, rowH = 44;
     Rect j = janela(c, cw, 116 + VIS * rowH, "Wi-Fi");
     const S& e = wifi.estado;
@@ -1632,8 +1784,7 @@ static void drawWifi(Canvas& c) {
     }
 }
 static void drawCelular(Canvas& c) {
-    paint.setColor(th.scrim);
-    c.drawRect(0, 0, W, H, paint);
+    escurecer(c);
     const float cw = 660;
     Rect j = janela(c, cw, 344, T("Internet do celular"));
     float y = j.t + 82;
@@ -1654,8 +1805,7 @@ static void drawCelular(Canvas& c) {
     texto(T("O celular usa o Wi-Fi ou os dados móveis dele. Nos dados móveis, o download conta na sua franquia."), 17, th.text2, 25);
 }
 static void drawRecebe(Canvas& c) {
-    paint.setColor(th.scrim);
-    c.drawRect(0, 0, W, H, paint);
+    escurecer(c);
     const float cw = 660, x = 28;
     Rect j = janela(c, cw, 344, T("Receber jogos por Wi-Fi"));
     auto texto = [&](const S& t, float tam, Cor cor, float y, float linha) {
@@ -1693,8 +1843,7 @@ static void drawRecebe(Canvas& c) {
     texto(T("Enquanto esta janela estiver aberta, quem está na sua rede pode ver e mudar os jogos."), 15, th.text2, j.b - 44, 20);
 }
 static void drawPopup(Canvas& c) {
-    paint.setColor(th.scrim);
-    c.drawRect(0, 0, W, H, paint);
+    escurecer(c);
     int tot = (int)popItems.size(), shown = min(tot, 9), first = max(0, min(popSel - shown / 2, tot - shown));
     Rect j = janela(c, 600, 74 + shown * 42.f, th.up(popTitle));
     float y = j.t + 58;
@@ -1707,9 +1856,20 @@ static void drawPopup(Canvas& c) {
         y += 42;
     }
 }
+static void drawSemSave(Canvas& c) {
+    escurecer(c);
+    const float cw = 660;
+    Rect j = janela(c, cw, 236, T("Este jogo não guarda sozinho onde você parou"));
+    float y = j.t + 84;
+    paint.setTextSize(20);
+    paint.setColor(th.text);
+    for (auto& l : wrap(T("Antes de sair, salve no menu do próprio jogo ou aperte SELECT + R1. Sem isso, o que você jogar se perde."), cw - 56, 4)) { c.drawText(l, j.l + 28, y, paint); y += 31; }
+    paint.setTextSize(17);
+    paint.setColor(th.text2);
+    c.drawText(ellipsize(label(semSave.jogo) + "  ·  " + semSave.jogo.nome, cw - 56), j.l + 28, j.b - 28, paint);
+}
 static void drawKeyboard(Canvas& c) {
-    paint.setColor(th.scrim);
-    c.drawRect(0, 0, W, H, paint);
+    escurecer(c);
     float cw = 720;
     Rect j = janela(c, cw, 470, kbTitle);
     float x0 = j.l, y0 = j.t;
@@ -1835,8 +1995,7 @@ static void duasLinhas(Canvas& c, const S& a, const S& b) {
     centro(c, b, W / 2, 322);
 }
 
-void uiDesenhar(Canvas& c) {
-    mudou = false;
+static void desenhar(Canvas& c) {
     if (blank) { c.drawColor(0xFF000000); return; }
     c.drawColor(opening.ok() && transicao() == 1 ? 0xFF000000 : th.bg);
     if (opening.ok()) {
@@ -1844,19 +2003,21 @@ void uiDesenhar(Canvas& c) {
         return;
     }
     drawBackdrop(c);
+    if (fim == FIM_ESPERE) { duasLinhas(c, T("Ainda não desligue"), T("Há um arquivo sendo gravado no cartão. Esta tela avisa quando puder. START volta ao menu.")); return; }
     if (fim) { duasLinhas(c, T("Pode desligar na chave"), T("Tudo foi guardado. Para voltar ao menu, aperte START.")); return; }
     if (perguntaIdioma) { drawLanguage(c); drawFooter(c); return; }
     if (prep.ha) { drawPreparo(c); drawFooter(c); return; }
     drawTopBar(c);
     drawContent(c);
     drawFooter(c);
-    if (menuOpen && !wifiOpen && !celOpen && !recebeOpen && !capasOpen) drawMenu(c);  // uma janela por vez: duas escureceriam o rodapé
+    if (menuOpen && !wifiOpen && !celOpen && !recebeOpen && !capasOpen) drawMenu(c);  // uma janela por vez
     if (wifiOpen && !kbOpen) drawWifi(c);
     if (celOpen) drawCelular(c);
     if (recebeOpen) drawRecebe(c);
     if (capasOpen) drawCapas(c);
     if (popup) drawPopup(c);
     if (kbOpen) drawKeyboard(c);
+    if (semSave.tipo != Pedido::NADA) drawSemSave(c);
     if (!bigLetter.empty() && agora() <= bigUntil) {
         marca(c, W / 2 - 70, H / 2 - 80, W / 2 + 70, H / 2 + 60, 22, 0xE0000000 | (th.surface & 0xFFFFFF));
         paint.setTextSize(84);
@@ -1873,6 +2034,13 @@ void uiDesenhar(Canvas& c) {
         c.drawText(aviso, (W - tw) / 2, H - 75, paint);
     }
 }
+void uiDesenhar(Canvas& c) {
+    mudou = false;
+    desenhar(c);
+    if (opening.ok()) heroi.im = Img();  // o jogo vai precisar da memória
+    if (opening.ok() || th.id != NEON || c.e == 1) neonTv = Img();
+    imagensContar(heroi.im.bytes() + neonTv.bytes() + mascarasBytes());
+}
 
 // ------------------------------------------------------------------ ligação com o programa
 
@@ -1885,7 +2053,7 @@ bool uiPreparo() {
     return preparando;
 }
 bool uiJogosMudaram() {
-    if (prep.ha || perguntaIdioma || kbOpen || popup || opening.ok() || fim) return false;
+    if (prep.ha || perguntaIdioma || kbOpen || popup || semSave.tipo != Pedido::NADA || opening.ok() || fim) return false;
     // cada imagem baixada também avisa: relê no máximo a cada 20 s, para o menu não engasgar
     static int64_t releu;
     if (baixa.ativa && agora() - releu < 20000) return false;
@@ -1911,8 +2079,8 @@ void uiIniciar() {
 Pedido uiPedido() { Pedido p = pedido; pedido = Pedido(); return p; }
 void uiAbrindo(const Jogo* g) { opening = g ? *g : Jogo(); invalidate(); }
 void uiVoltou() { if (tab == TAB_HOME) { sel[tab] = top[tab] = 0; clamp(); invalidate(); } }
-void uiAviso(const S& m) { toast(m); }
+void uiAviso(const S& m, int ms) { toast(m, ms); }
 void uiBateria(int p, bool ch) { if (p != battery || ch != charging) { battery = p; charging = ch; invalidate(); } }
 void uiApagada(bool b) { if (blank != b) { blank = b; invalidate(); } }
-void uiFim(bool b) { fim = b; invalidate(); }
+void uiFim(int f) { if (fim != f) { fim = f; invalidate(); } }
 void uiEsperarImagens() { imagensEsperar(); }

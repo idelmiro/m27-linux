@@ -22,4 +22,13 @@ if [ -n "$mais" ]; then
 	done
 fi
 [ -n "$sh" ] && set -- --set-shader "$sh" "$@"
+# N64, Dreamcast e PSP usam o driver de vídeo que alivia o processador a cada desenho (buildroot/driver-m27). No N64 e no Dreamcast,
+# parte do vídeo ainda vai para outro núcleo do processador. M27_DRIVER=0 em /jogos/.m27/m27.env volta ao driver comum.
+V=${M27_DRIVER_DIR:-/usr/lib/m27-driver}
+if [ "${M27_DRIVER:-1}" != 0 ] && [ -f "$V/libgallium-26.2.8.so" ]; then
+	case " $* " in
+	*/parallel_n64_libretro.so*|*/flycast_libretro.so*) export LD_LIBRARY_PATH=$V GBM_BACKENDS_PATH=$V mesa_glthread=true ;;
+	*/ppsspp_libretro.so*) export LD_LIBRARY_PATH=$V GBM_BACKENDS_PATH=$V ;;
+	esac
+fi
 exec /usr/bin/retroarch "$@"

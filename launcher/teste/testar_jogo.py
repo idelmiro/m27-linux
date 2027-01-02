@@ -16,11 +16,12 @@ fifo = raiz + '/botoes'
 os.mkfifo(fifo)
 f = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
 env = dict(os.environ, MODO=modo, M27_BOTOES=fifo, M27_RETROARCH=aqui + '/retroarch-de-mentira.sh', M27_RA_LOG=raiz + '/ra.log', SDL_VIDEODRIVER='offscreen',
-           M27_JOGOS=W + '/jogos', M27_CONF=W + '/etc', M27_NUCLEOS=W + '/nucleos', M27_SYS=W + '/sys', M27_TMP=W + '/tmp', M27_SOM='/nada')
+           M27_JOGOS=W + '/jogos', M27_CONF=W + '/etc', M27_NUCLEOS=W + '/nucleos', M27_SYS=W + '/sys', M27_TMP=W + '/tmp', M27_SOM='/nada',
+           M27_GUARDA=os.path.abspath(aqui + '/../../programas/m27-guarda/build/m27-guarda-pc'), M27_QUEDA=os.path.abspath(aqui + '/../../sistema/usr/sbin/m27-queda'))
 qemu = ['qemu-arm-static', '-L', '/usr/arm-linux-gnueabihf'] if alvo == 'arm' else []
 p = subprocess.Popen(qemu + [f'{aqui}/../build/{alvo}/m27-launcher'], env=env, stderr=open(raiz + '/log', 'w'))
 def tecla(c, v): os.write(f, struct.pack('<iiHHi' if alvo == 'arm' else '<qqHHi', 0, 0, 1, c, v))
-def jogo(): return subprocess.run(['pgrep', '-P', str(p.pid), '-x', 'sleep'], capture_output=True).returncode == 0
+def jogo(): return bool(subprocess.run("for g in $(pgrep -P %d); do pgrep -P $g -x sleep; done" % p.pid, shell=True, capture_output=True).stdout)
 erros = []
 def espero(o_que, certo):
     print('ok   ' if certo else 'ERRO ', o_que, flush=True)
@@ -33,7 +34,8 @@ try:
     if modo == 'travado':
         tecla(0x13a, 1); tecla(0x13b, 1)
         time.sleep(3.5); espero('segurar 3,5 s nao fecha', jogo())
-        time.sleep(7); espero('segurar 10,5 s fecha a forca', not jogo())
+        time.sleep(12); espero('15,5 s: pediu aos 5 e ainda espera o save', jogo())
+        time.sleep(6.5); espero('22 s: passou o prazo de 15 e fechou a forca', not jogo())
         tecla(0x13a, 0); tecla(0x13b, 0)
     else: time.sleep(6)
     time.sleep(2)

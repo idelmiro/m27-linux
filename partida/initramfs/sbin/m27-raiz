@@ -1,10 +1,15 @@
-# Trecho do /init. m27_raiz abre como raiz o m27-jogos.sqfs da partição do sistema (a 10) e passa para ele, sem voltar.
-# Se não achar, retorna. O sistema recebe essa partição em /jogos; lá, o m27-area põe a área de jogos no lugar.
+# Trecho do /init. m27_raiz abre como raiz o m27-jogos.sqfs da partição 10 e passa para ele. Se não der, retorna.
+# O nó aparece antes de o kernel aceitar abri-lo: insiste de 3 a 4 s, pelo relógio. $u pode ser 0.08: só segundos na conta.
 m27_raiz() {
-	local p=/dev/mmcblk0p10 i=0
+	local p=/dev/mmcblk0p10 n=0 i u f e
 	mkdir -p /raiz /cartao /run/m27/base
-	while [ ! -b $p ] && [ $i -lt 100 ]; do usleep 30000; i=$((i+1)); done
-	mount -t ext4 -o ro $p /cartao || return
+	read u i </proc/uptime; f=$((${u%.*}+4))
+	until e=$(mount -t ext4 -o ro $p /cartao 2>&1); do
+		n=$((n+1)); read u i </proc/uptime
+		[ ${u%.*} -lt $f ] || { echo "$e"; echo "raiz: desisti, $n falhas, $u s"; return; }
+		usleep 30000
+	done
+	echo "raiz: $n falhas, $u s"
 	mount -t squashfs -o ro,loop /cartao/m27-jogos.sqfs /raiz || return
 	[ -x /raiz/usr/bin/m27-launcher ] && [ -x /raiz/usr/sbin/m27-inicio ] || return
 	mount --move /cartao /raiz/jogos

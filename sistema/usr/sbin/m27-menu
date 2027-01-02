@@ -1,11 +1,29 @@
 #!/bin/sh
 # Mantém o launcher aberto. O init chama este script de novo sempre que ele termina.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/jogos/.m27 XDG_RUNTIME_DIR=/run
-R=/run/m27; read -r F 2>/dev/null <$R/falhas || F=0
+R=/run/m27; E=/jogos/.m27/m27.env
+# O launcher caiu com um jogo aberto. O kernel já pediu ao m27-guarda para fechar: aqui só se espera o jogo gravar e sair, e só
+# passado o prazo dele se força. A tela fica livre para o launcher, que resolve o save ao abrir (savesRecuperar).
+if [ -e $R/jogo ]; then
+	i=0; while pidof m27-guarda retroarch >/dev/null && [ $i -lt 180 ]; do usleep 100000; i=$((i+1)); done
+	killall -q -9 m27-guarda retroarch; sync
+	echo schedutil >/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+	rm -f /run/m27/jogo /run/m27/jogo-saiu /run/m27/jogo-saiu.pid
+fi
+read -r F 2>/dev/null <$R/falhas || F=0
+if [ $F = 3 ]; then mv /jogos/.m27/launcher.conf /jogos/.m27/launcher.conf.ruim; F=4; fi
+# A tentativa conta antes de tudo o que pode falhar daqui em diante; se o launcher abrir bem, volta a zero.
+echo $((F + 1)) >$R/falhas
 . /etc/m27/m27.env
-# Ajustes de quem usa o cartão. Se o launcher já fechou três vezes logo ao abrir, a culpa pode ser deles: abre sem.
-[ -f /jogos/.m27/m27.env ] && [ $F -lt 3 ] && . /jogos/.m27/m27.env
-if [ $F = 3 ]; then mv /jogos/.m27/launcher.conf /jogos/.m27/launcher.conf.ruim; echo 4 >$R/falhas; F=4; fi
+# Ajustes de quem usa o cartão. Um erro de escrita encerraria este script, então o arquivo é provado à parte antes.
+# Se o launcher já fechou três vezes logo ao abrir, a culpa pode ser deles: abre sem.
+if [ -f $E ] && [ $F -lt 3 ]; then
+	if [ "$( . $E >/dev/null 2>&1 </dev/null; echo certo)" = certo ]; then . $E
+	else
+		echo "m27-menu: $E tem erro e foi ignorado" >>$R/launcher.log
+		[ -e $R/env-avisado ] || { : >$R/env-avisado; echo env >>$R/avisos; }
+	fi
+fi
 marca() { read -r u _ </proc/uptime; echo "$u $1" >>$R/tempos.txt; }
 marca menu
 # o cabo USB sobe antes do menu, para o terminal continuar alcançável se algo travar
@@ -20,8 +38,9 @@ if pidof m27carregando >/dev/null; then
 fi
 m27-tv vigiar & V=$!
 read -r A _ </proc/uptime
-/usr/bin/m27-launcher >>$R/launcher.log 2>&1; E=$?
+/usr/bin/m27-launcher >>$R/launcher.log 2>&1; S=$?
 read -r B _ </proc/uptime; kill $V 2>/dev/null
-echo "m27-menu: o launcher fechou, saida $E" >>$R/launcher.log
-if [ $E = 0 ] || [ $((${B%.*} - ${A%.*})) -gt 20 ]; then echo 0 >$R/falhas; else echo $((F + 1)) >$R/falhas; fi
+echo "m27-menu: o launcher fechou, saida $S" >>$R/launcher.log
+# cair com um jogo aberto não é culpa dos ajustes: o launcher tinha aberto
+if [ $S = 0 ] || [ -e $R/jogo ] || [ $((${B%.*} - ${A%.*})) -gt 20 ]; then echo 0 >$R/falhas; fi
 sleep 1     # se falhar sem parar, não ocupa o processador

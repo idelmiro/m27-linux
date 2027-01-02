@@ -1,7 +1,10 @@
 #include "gfx.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
@@ -161,16 +164,19 @@ struct Raster {
             }
         }
     }
+    static bool zero(const float& f) { uint32_t b; memcpy(&b, &f, 4); return !(b << 1); }  // comparar como inteiro é mais rápido no Cortex-A9
     // cobertura de uma linha; devolve false se for toda zero
     bool linha(int y, uint8_t* o, int& ini, int& fim) {
         const float* L = &a[(size_t)y * (w + 2)];
         float s = 0;
         ini = w; fim = 0;
-        for (int i = 0; i < w; i++) {
+        // Só perto do contorno a soma muda: entre um lado e outro as parcelas são zero, e o valor vale para o trecho todo.
+        for (int i = 0, j; i < w; i = j) {
             s += L[i];
-            int v = (int)(min(fabsf(s), 1.f) * 255.f + .5f);
-            o[i] = (uint8_t)v;
-            if (v) { if (ini == w) ini = i; fim = i + 1; }
+            const int v = (int)(min(fabsf(s), 1.f) * 255.f + .5f);
+            for (j = i + 1; j < w && zero(L[j]); j++) {}
+            memset(o + i, v, j - i);
+            if (v) { if (ini == w) ini = i; fim = j; }
         }
         return fim > ini;
     }
@@ -209,7 +215,7 @@ Sh degradeRadial(float cx, float cy, float r, std::vector<Cor> c, std::vector<fl
 
 // ------------------------------------------------------------------ tela
 
-void Canvas::semRecorte() { cx0 = cy0 = 0; cx1 = im->w; cy1 = im->h; masc.clear(); }
+void Canvas::semRecorte() { cx0 = cy0 = 0; cx1 = im->w; cy1 = im->h; masc.reset(); }
 
 // O caminho em pixels da imagem; tmp só é usado quando há escala.
 const Path& Canvas::naTela(const Path& p, Path& tmp) const {
@@ -233,6 +239,46 @@ static void limites(const Path& c, float folga, float& l, float& t, float& r, fl
     l -= folga; t -= folga; r += folga; b += folga;
 }
 
+// As máscaras usadas por último. As capas da grade ficam sempre nos mesmos dez lugares, e refazer a cobertura delas custava um
+// terço do desenho. Só serve a de contorno e recorte idênticos: o lugar muda o arredondamento. Na grade são 34 KB cada; uma
+// maior que MAIOR_MASCARA não fica. Só a linha que desenha mexe aqui.
+static const size_t MAX_MASCARAS = 12, MAIOR_MASCARA = 64 << 10;
+static std::vector<std::shared_ptr<const Mascara>> mascaras;
+
+size_t mascarasBytes() { size_t n = 0; for (auto& k : mascaras) n += k->m.size() + k->forma.size() * sizeof(Pt) + k->cheio.size() * sizeof k->cheio[0]; return n; }
+
+static std::shared_ptr<const Mascara> mascara(const Path& p, int x0, int y0, int x1, int y1) {
+    std::vector<Pt> forma;
+    for (auto& s : p.s) { forma.insert(forma.end(), s.p.begin(), s.p.end()); forma.push_back({-1e9f, (float)s.p.size()}); }
+    auto igual = [](const Pt& a, const Pt& b) { return a.x == b.x && a.y == b.y; };
+    for (size_t i = 0; i < mascaras.size(); i++) {
+        const Mascara& k = *mascaras[i];
+        if (k.x != x0 || k.y != y0 || k.w != x1 - x0 || k.h != y1 - y0 || k.forma.size() != forma.size() || !std::equal(forma.begin(), forma.end(), k.forma.begin(), igual)) continue;
+        std::rotate(mascaras.begin() + i, mascaras.begin() + i + 1, mascaras.end());
+        return mascaras.back();
+    }
+    auto n = std::make_shared<Mascara>();
+    n->x = x0; n->y = y0; n->w = x1 - x0; n->h = y1 - y0;
+    n->forma.swap(forma);
+    n->m.assign((size_t)n->w * n->h, 0);
+    n->cheio.resize(n->h);
+    Raster ra(x0, y0, x1, y1);
+    ra.encher(p);
+    for (int y = 0, i, f; y < n->h; y++) {
+        uint8_t* o = &n->m[(size_t)y * n->w];
+        ra.linha(y, o, i, f);
+        const int a = (int)(std::find(o, o + n->w, 255) - o);
+        int b = a;
+        while (b < n->w && o[b] == 255) b++;
+        n->cheio[y] = {x0 + a, x0 + b};
+    }
+    if (n->m.size() <= MAIOR_MASCARA) {
+        if (mascaras.size() >= MAX_MASCARAS) mascaras.erase(mascaras.begin());
+        mascaras.push_back(n);
+    }
+    return n;
+}
+
 void Canvas::recorte(const Path& orig) {
     Path tmp;
     const Path& p = naTela(orig, tmp);
@@ -241,25 +287,41 @@ void Canvas::recorte(const Path& orig) {
     cx0 = max(cx0, (int)floorf(l)); cy0 = max(cy0, (int)floorf(t));
     cx1 = min(cx1, (int)ceilf(r)); cy1 = min(cy1, (int)ceilf(b));
     if (cx1 <= cx0 || cy1 <= cy0) { cx1 = cx0; return; }
-    Raster ra(cx0, cy0, cx1, cy1);
-    ra.encher(p);
-    mw = cx1 - cx0; mx = cx0; my = cy0;
-    masc.assign((size_t)mw * (cy1 - cy0), 0);
-    int i, f;
-    for (int y = 0; y < ra.h; y++) ra.linha(y, &masc[(size_t)y * mw], i, f);
+    masc = mascara(p, cx0, cy0, cx1, cy1);
 }
 
 // Pinta [x0,x1) da linha y; cob = cobertura por pixel (null = cheia).
 void Canvas::linha(int y, int x0, int x1, const uint8_t* cob, const Paint& p) {
     if (y < cy0 || y >= cy1) return;
-    if (x0 < cx0) { if (cob) cob += cx0 - x0; x0 = cx0; }
+    const int xa = max(x0, cx0);
     x1 = min(x1, cx1);
-    if (x1 <= x0) return;
+    if (x1 <= xa) return;
+    if (cob) cob += xa - x0;  // só agora: numa letra toda fora do recorte isto passaria do fim dela
+    x0 = xa;
     uint32_t* d = &im->px[(size_t)y * im->w];
-    const uint8_t* m = masc.empty() ? nullptr : &masc[(size_t)(y - my) * mw] - mx;
+    const uint8_t* m = masc ? &masc->m[(size_t)(y - masc->y) * masc->w] : nullptr;
+    const int mx = masc ? masc->x : 0;
     const Shader* sh = p.shader.get();
     uint32_t cor = premul(p.cor);
     if (!sh && !cob && !m && cor >> 24 == 255) { std::fill(d + x0, d + x1, cor); return; }
+    if (!sh && !cob && m && cor >> 24 == 255) {  // no trecho cheio da máscara é a cor pura; as contas ficam para as pontas
+        const auto& c = masc->cheio[y - masc->y];
+        const int a = min(max(c.first, x0), x1), b = min(max(c.second, a), x1);
+        auto ponta = [&](int i, int f) { for (; i < f; i++) if (const uint32_t k = m[i - mx]) d[i] = sobre(d[i], k == 255 ? cor : escala(cor, k + (k >> 7))); };
+        ponta(x0, a);
+        std::fill(d + a, d + b, cor);
+        ponta(b, x1);
+        return;
+    }
+    if (!sh && cob && !m && cor >> 24 == 255) {  // forma de cor cheia: o miolo é preenchido de uma vez
+        for (int x = x0, f; x < x1; x = f) {
+            const uint32_t k = cob[x - x0];
+            f = x + 1;
+            if (k == 255) { while (f < x1 && cob[f - x0] == 255) f++; std::fill(d + x, d + f, cor); }
+            else if (k) d[x] = sobre(d[x], escala(cor, k + (k >> 7)));
+        }
+        return;
+    }
     float t = 0, dt = 0, vy = 0;
     bool fixo = true;
     if (sh && sh->tipo == 1) {
@@ -274,7 +336,7 @@ void Canvas::linha(int y, int x0, int x1, const uint8_t* cob, const Paint& p) {
     }
     for (int x = x0; x < x1; x++) {
         uint32_t k = cob ? cob[x - x0] : 255;
-        if (m) k = k * m[x] / 255;
+        if (m) k = k * m[x - mx] / 255;
         if (!fixo && sh->tipo == 1) { cor = sh->tab[(int)min(256.f, max(0.f, t))]; t += dt; }
         if (!k) continue;
         if (!fixo && sh->tipo == 2) {
@@ -326,19 +388,116 @@ void Canvas::drawArc(const Rect& r, float i, float v, const Paint& p) {
     Path c; c.arc(r, i, v); if (!c.s.empty()) drawPath(c, p);
 }
 
+// Uma redução maior que isto não é guardada: só a arte de fundo chega lá, e o destaque guarda o fundo já pronto.
+static const int MAIOR_REDUCAO = 512 * 512, MAX_REDUCOES = 4;
+static std::atomic<unsigned> reducoes;
+unsigned imgReducoes() { return reducoes; }
+
+static Bmp guardada(const Img& b, int w, int h) {
+    for (size_t i = 0; i < b.red.size(); i++)
+        if (b.red[i]->w == w && b.red[i]->h == h) { std::rotate(b.red.begin() + i, b.red.begin() + i + 1, b.red.end()); return b.red.back(); }
+    return nullptr;
+}
+
+// O mesmo que filtrar() a imagem inteira numa vazia de w x h, com contas iguais pixel a pixel, mas cada linha da origem só é
+// misturada na horizontal uma vez: a de baixo de uma linha costuma ser a de cima da seguinte. É o custo da primeira exibição.
+static Bmp reduzirFiltro(const Img& b, int w, int h) {
+    Bmp r = std::make_shared<Img>(w, h);
+    const float sx = b.w / (float)w, sy = b.h / (float)h;
+    std::vector<int> px(w);
+    for (int x = 0; x < w; x++) px[x] = (int)(min(max((x + .5f) * sx - .5f, 0.f), (float)b.w - 1) * 256);
+    std::vector<uint32_t> la(w), lb(w);
+    int ya = -1, yb = -1;  // as linhas da origem que estão em la e lb
+    auto mistura = [&](int y, std::vector<uint32_t>& o) {
+        const uint32_t* s = &b.px[(size_t)y * b.w];
+        for (int x = 0; x < w; x++) {
+            const int u0 = px[x] >> 8, u1 = min(u0 + 1, b.w - 1);
+            const uint32_t fu = px[x] & 255;
+            o[x] = escala(s[u0], 256 - fu) + escala(s[u1], fu);
+        }
+    };
+    for (int y = 0; y < h; y++) {
+        const int vi = (int)(min(max((y + .5f) * sy - .5f, 0.f), (float)b.h - 1) * 256), v0 = vi >> 8, v1 = min(v0 + 1, b.h - 1);
+        const uint32_t fv = vi & 255, gv = 256 - fv;
+        if (ya != v0) {
+            if (yb == v0) { la.swap(lb); std::swap(ya, yb); }
+            else { mistura(v0, la); ya = v0; }
+        }
+        if (yb != v1) { mistura(v1, lb); yb = v1; }
+        const uint32_t *p = la.data(), *q = lb.data();
+        uint32_t* o = &r->px[(size_t)y * w];
+        for (int x = 0; x < w; x++) {
+            uint32_t c = escala(p[x], gv) + escala(q[x], fv);
+            c |= (c >> 24) >= 253 ? 0xFF000000 : 0;
+            o[x] = c >> 24 ? c : 0;
+        }
+    }
+    return r;
+}
+
 void Canvas::drawBitmap(const Img& b, const Rect& r0, bool suave, Cor tinta) {
     const Rect d{r0.l * e, r0.t * e, r0.r * e, r0.b * e};
     float dw = d.r - d.l, dh = d.b - d.t;
     if (b.w <= 0 || b.h <= 0 || dw <= 0 || dh <= 0) return;
-    int x0 = max(cx0, (int)lroundf(d.l)), x1 = min(cx1, (int)lroundf(d.r));
-    int y0 = max(cy0, (int)lroundf(d.t)), y1 = min(cy1, (int)lroundf(d.b));
-    if (x1 <= x0 || y1 <= y0) return;
-    // Muito menor que a origem: reduz antes por média (o filtro sozinho serrilha).
-    if (suave && b.w > dw * 1.5f && b.h > dh * 1.5f) {
-        Bmp r = imgReduzir(b, max(1, (int)lroundf(dw)), max(1, (int)lroundf(dh)));
-        drawBitmap(*r, r0, suave, tinta);
+    const int x = (int)lroundf(d.l), y = (int)lroundf(d.t), w = (int)lroundf(d.r) - x, h = (int)lroundf(d.b) - y;
+    if (min(x + w, cx1) <= max(x, cx0) || min(y + h, cy1) <= max(y, cy0)) return;
+    if (b.w == w && b.h == h) { copiar(b, x, y, tinta); return; }
+    // Muito menor que a origem: reduz por média (o filtro sozinho serrilha). Pouco menor: o filtro. Nos dois casos o resultado
+    // fica guardado no tamanho exato em pixels, e daí em diante é só copiar.
+    const bool media = b.w > dw * 1.5f && b.h > dh * 1.5f;
+    if (suave && (media || (b.w >= w && b.h >= h && w * h <= MAIOR_REDUCAO))) {
+        Bmp r = guardada(b, w, h);
+        if (!r) {
+            r = media ? imgReduzir(b, w, h) : reduzirFiltro(b, w, h);
+            if (w * h <= MAIOR_REDUCAO) {
+                uint32_t a = 0xFF000000;
+                for (uint32_t c : r->px) a &= c;
+                r->opaca = a == 0xFF000000;
+                if (b.red.size() >= MAX_REDUCOES) b.red.erase(b.red.begin());
+                b.red.push_back(r);
+                reducoes++;
+            }
+        }
+        copiar(*r, x, y, tinta);
         return;
     }
+    filtrar(b, d, suave, tinta);
+}
+
+// Um pixel da imagem para cada pixel da tela, com o canto em (x, y). Os ponteiros ficam no começo da linha e o deslocamento
+// vai no índice: um ponteiro para antes do vetor já é indefinido em C++, mesmo sem ser lido.
+void Canvas::copiar(const Img& b, int x, int y, Cor tinta) {
+    const int x0 = max(cx0, x), x1 = min(cx1, x + b.w), y0 = max(cy0, y), y1 = min(cy1, y + b.h);
+    const uint32_t tp = tinta & 0xFFFFFF;
+    for (int j = y0; j < y1; j++) {
+        const uint32_t* s = &b.px[(size_t)(j - y) * b.w];
+        uint32_t* o = &im->px[(size_t)j * im->w];
+        const uint8_t* m = masc ? &masc->m[(size_t)(j - masc->y) * masc->w] : nullptr;
+        const int mx = masc ? masc->x : 0;
+        auto trecho = [&](int i, int f) {
+            for (; i < f; i++) {
+                const uint32_t k = m ? m[i - mx] : 255;
+                uint32_t c = s[i - x];
+                if (tinta) c = premul((c & 0xFF000000) | tp);
+                if (k != 255) c = escala(c, k + (k >> 7));
+                if (c >> 24) o[i] = sobre(o[i], c);
+            }
+        };
+        if (!b.opaca || tinta) { trecho(x0, x1); continue; }
+        // imagem opaca: no trecho cheio da máscara, ou na linha toda se não há máscara, é cópia direta
+        const int a = m ? min(max(masc->cheio[j - masc->y].first, x0), x1) : x0, z = m ? min(max(masc->cheio[j - masc->y].second, a), x1) : x1;
+        trecho(x0, a);
+        std::copy(s + (a - x), s + (z - x), o + a);
+        trecho(z, x1);
+    }
+}
+
+// Muda o tamanho com filtro (suave) ou repetindo pontos, direto na tela. d já vem em pixels.
+void Canvas::filtrar(const Img& b, const Rect& d, bool suave, Cor tinta) {
+    const float dw = d.r - d.l, dh = d.b - d.t;
+    const int x0 = max(cx0, (int)lroundf(d.l)), x1 = min(cx1, (int)lroundf(d.r));
+    const int y0 = max(cy0, (int)lroundf(d.t)), y1 = min(cy1, (int)lroundf(d.b));
+    if (x1 <= x0 || y1 <= y0) return;
     uint32_t tp = tinta & 0xFFFFFF;
     float sx = b.w / dw, sy = b.h / dh;
     std::vector<int> px(x1 - x0);
@@ -352,9 +511,10 @@ void Canvas::drawBitmap(const Img& b, const Rect& r0, bool suave, Cor tinta) {
         uint32_t fv = vi & 255;
         const uint32_t *A = &b.px[(size_t)v0 * b.w], *B = &b.px[(size_t)v1 * b.w];
         uint32_t* o = &im->px[(size_t)y * im->w];
-        const uint8_t* m = masc.empty() ? nullptr : &masc[(size_t)(y - my) * mw] - mx;
+        const uint8_t* m = masc ? &masc->m[(size_t)(y - masc->y) * masc->w] : nullptr;
+        const int mx = masc ? masc->x : 0;
         for (int x = x0; x < x1; x++) {
-            uint32_t k = m ? m[x] : 255;
+            uint32_t k = m ? m[x - mx] : 255;
             if (!k) continue;
             int ui = px[x - x0], u0 = ui >> 8;
             uint32_t c;
@@ -376,20 +536,28 @@ void Canvas::drawBitmap(const Img& b, const Rect& r0, bool suave, Cor tinta) {
 // ------------------------------------------------------------------ texto
 
 struct Glifo { int x, y, w, h; std::vector<uint8_t> m; };
+// As letras usadas há pouco, já resolvidas. Achar uma letra na fonte e nas tabelas de baixo custa divisões, que este processador
+// não tem, e a mesma letra é medida e desenhada várias vezes por quadro. Lugar fixo pela chave: a mais nova fica com ele.
+struct Pronta { uint64_t k = 0; const Glifo* g = nullptr; float av = 0; unsigned vez = 0; };
+struct Medida { uint32_t k = 0; float av = 0; };  // k nunca é 0 numa letra de verdade: o tamanho entra nele
+static const unsigned PRONTAS = 512;
 struct Fonte {
     stbtt_fontinfo f;
     std::unordered_map<uint64_t, Glifo> cache;
     std::unordered_map<uint32_t, int> av;
+    Pronta prontas[PRONTAS];
+    Medida medidas[PRONTAS];
 };
 static Fonte* reservas[4];
 static int nReservas;
+static unsigned vezLetras = 1;  // muda quando uma letra guardada some: o que aponta para ela deixa de valer
 
 Fonte* fonteAbrir(const unsigned char* d, int) {
     Fonte* f = new Fonte;
     if (!stbtt_InitFont(&f->f, d, stbtt_GetFontOffsetForIndex(d, 0))) { delete f; return nullptr; }
     return f;
 }
-void fonteReserva(Fonte* f) { if (f && nReservas < 4) reservas[nReservas++] = f; }
+void fonteReserva(Fonte* f) { if (f && nReservas < 4) { reservas[nReservas++] = f; vezLetras++; } }
 
 static Fonte* temLetra(Fonte* f, uint32_t c, int& g) {
     if (f && (g = stbtt_FindGlyphIndex(&f->f, c))) return f;
@@ -405,20 +573,23 @@ static float avanco(Fonte* f, int g, float tam) {
 static float avancoLetra(Fonte* base, uint32_t c, float tam) {
     if (!base) return 0;
     uint32_t k = c << 9 | (uint32_t)(tam * 4);
+    Medida& p = base->medidas[(c ^ (k & 511) * 5) % PRONTAS];
+    if (p.k == k && k) return p.av;
     auto it = base->av.find(k);
-    if (it != base->av.end()) return (float)it->second;
-    int g;
-    Fonte* f = temLetra(base, c, g);
-    float a = avanco(f, g, tam);
-    base->av[k] = (int)a;
-    return a;
+    if (it == base->av.end()) {
+        int g;
+        Fonte* f = temLetra(base, c, g);
+        it = base->av.emplace(k, (int)avanco(f, g, tam)).first;
+    }
+    p.k = k;
+    return p.av = (float)it->second;
 }
 
 static const Glifo& glifo(Fonte* f, int g, float tam, bool sint) {
     uint64_t k = (uint64_t)g << 32 | (uint32_t)lroundf(tam * 64) << 1 | (sint ? 1 : 0);
     auto it = f->cache.find(k);
     if (it != f->cache.end()) return it->second;
-    if (f->cache.size() > 3000) f->cache.clear();
+    if (f->cache.size() > 3000) { f->cache.clear(); vezLetras++; }
     Glifo& o = f->cache[k];
     o.x = o.y = o.w = o.h = 0;
     float e = stbtt_ScaleForMappingEmToPixels(&f->f, tam);
@@ -487,13 +658,20 @@ void Canvas::drawText(const S& s, float x, float y, const Paint& p) {
     if (!base) return;
     bool sint = p.negrito && !p.forte;
     int by = (int)lroundf(y * e);
+    const uint32_t te = (uint32_t)lroundf(p.tam * e * 64) << 1 | (sint ? 1 : 0), ta = (uint32_t)(p.tam * 4) & 1023;
     for (uint32_t c : letras(s)) {
-        int g;
-        Fonte* f = temLetra(base, c, g);
-        const Glifo& gl = glifo(f, g, p.tam * e, sint);
+        const uint64_t k = (uint64_t)(c << 10 | ta) << 32 | te;
+        Pronta& r = base->prontas[(c ^ te * 5) % PRONTAS];
+        if (r.k != k || r.vez != vezLetras) {
+            int g;
+            Fonte* f = temLetra(base, c, g);
+            const Glifo* n = &glifo(f, g, p.tam * e, sint);  // pode esvaziar a tabela: a vez é lida depois
+            r.k = k; r.g = n; r.av = avancoLetra(base, c, p.tam); r.vez = vezLetras;
+        }
+        const Glifo& gl = *r.g;
         int gx = (int)floorf(x * e + .5f) + gl.x;
         for (int j = 0; j < gl.h; j++) linha(by + gl.y + j, gx, gx + gl.w, &gl.m[(size_t)j * gl.w], p);
-        x += avancoLetra(base, c, p.tam);
+        x += r.av;
     }
 }
 
@@ -541,29 +719,46 @@ int numLetras(const S& s) { return (int)letras(s).size(); }
 
 // ------------------------------------------------------------------ imagens
 
-Bmp imgReduzir(const Img& i, int w, int h) {
+// Média dos pontos de cada bloco. O processador do console não divide: as bordas dos blocos são calculadas uma vez, e a divisão
+// pela quantidade n vira uma multiplicação. Com somas de até 255 * n o resultado é exato até n = 4177; acima disso, divide.
+static Bmp reduzir(const uint32_t* px, int iw, int ih, int w, int h) {
     Bmp o = std::make_shared<Img>(w, h);
+    std::vector<int> bx(w), fx(w);
+    for (int x = 0; x < w; x++) { bx[x] = (int)((int64_t)x * iw / w); fx[x] = max(bx[x] + 1, (int)((int64_t)(x + 1) * iw / w)); }
+    uint32_t nv = 0, inv = 0;
     for (int y = 0; y < h; y++) {
-        int y0 = (int)((int64_t)y * i.h / h), y1 = max(y0 + 1, (int)((int64_t)(y + 1) * i.h / h));
+        int y0 = (int)((int64_t)y * ih / h), y1 = max(y0 + 1, (int)((int64_t)(y + 1) * ih / h));
         for (int x = 0; x < w; x++) {
-            int x0 = (int)((int64_t)x * i.w / w), x1 = max(x0 + 1, (int)((int64_t)(x + 1) * i.w / w));
+            const int x0 = bx[x], x1 = fx[x];
             uint32_t a = 0, r = 0, g = 0, b = 0, n = (uint32_t)(x1 - x0) * (y1 - y0);
             for (int v = y0; v < y1; v++) for (int u = x0; u < x1; u++) {
-                uint32_t c = i.px[(size_t)v * i.w + u];
+                uint32_t c = px[(size_t)v * iw + u];
                 a += c >> 24; r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255;
             }
-            o->px[(size_t)y * w + x] = a / n << 24 | r / n << 16 | g / n << 8 | b / n;
+            uint32_t& d = o->px[(size_t)y * w + x];
+            if (n < 2 || n > 4096) { d = a / n << 24 | r / n << 16 | g / n << 8 | b / n; continue; }
+            if (n != nv) { nv = n; inv = 0xFFFFFFFFu / n + 1; }
+            auto por = [inv](uint32_t s) { return (uint32_t)((uint64_t)s * inv >> 32); };
+            d = por(a) << 24 | por(r) << 16 | por(g) << 8 | por(b);
         }
     }
     return o;
 }
 
-static Bmp deStb(unsigned char* d, int w, int h) {
+Bmp imgReduzir(const Img& i, int w, int h) { return reduzir(i.px.data(), i.w, i.h, w, h); }
+
+// Troca a ordem das cores no próprio espaço da stb_image: a imagem nunca existe duas vezes no tamanho original.
+static void paraArgb(unsigned char* d, size_t n) {
+    for (; n--; d += 4) { const uint32_t c = premul((uint32_t)d[3] << 24 | d[0] << 16 | d[1] << 8 | d[2]); memcpy(d, &c, 4); }
+}
+static Bmp deStb(unsigned char* d, int w, int h, int lado) {
     if (!d) return nullptr;
-    Bmp o = std::make_shared<Img>(w, h);
-    for (size_t k = 0; k < (size_t)w * h; k++) {
-        const unsigned char* p = d + k * 4;
-        o->px[k] = premul((uint32_t)p[3] << 24 | p[0] << 16 | p[1] << 8 | p[2]);
+    paraArgb(d, (size_t)w * h);
+    Bmp o;
+    if (max(w, h) <= lado) { o = std::make_shared<Img>(w, h); memcpy(o->px.data(), d, (size_t)w * h * 4); }
+    else {
+        const float e = (float)lado / max(w, h);
+        o = reduzir((const uint32_t*)d, w, h, max(1, (int)(w * e)), max(1, (int)(h * e)));
     }
     stbi_image_free(d);
     return o;
@@ -571,15 +766,19 @@ static Bmp deStb(unsigned char* d, int w, int h) {
 Bmp imgLerMem(const unsigned char* d, int n) {
     int w, h, c;
     unsigned char* p = stbi_load_from_memory(d, n, &w, &h, &c, 4);
-    return deStb(p, w, h);
+    return deStb(p, w, h, 1 << 30);
 }
+// O console tem 512 MB. Ler uma imagem gasta uns 8 bytes por ponto, ou o dobro num PNG de 16 bits: na maior aceita, de
+// 3840x2160, 66 ou 130 MB. As grandes são lidas uma por vez; as que o m27-capas baixa têm até 1280x720 e não esperam.
+static const int64_t MAIOR_IMAGEM = 3840 * 2160, GRANDE = 1000000;
 Bmp imgLer(const S& arq, int lado) {
+    static std::mutex umaPorVez;
     int w, h, c;
     if (!stbi_info(arq.c_str(), &w, &h, &c)) return nullptr;
-    if ((int64_t)w * h > 12000000) return nullptr;  // o console tem 512 MB
+    if ((int64_t)w * h > MAIOR_IMAGEM) { fprintf(stderr, "m27-launcher: imagem grande demais, %dx%d: %s\n", w, h, arq.c_str()); return nullptr; }
+    std::unique_lock<std::mutex> t(umaPorVez, std::defer_lock);
+    if ((int64_t)w * h > GRANDE) t.lock();
     unsigned char* p = stbi_load(arq.c_str(), &w, &h, &c, 4);
-    Bmp b = deStb(p, w, h);
-    if (!b || max(w, h) <= lado) return b;
-    float e = (float)lado / max(w, h);
-    return imgReduzir(*b, max(1, (int)(w * e)), max(1, (int)(h * e)));
+    return deStb(p, w, h, lado);
 }
+int inflar(const char* de, int n, char* para, int cabe) { return stbi_zlib_decode_buffer(para, cabe, de, n); }

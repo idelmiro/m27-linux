@@ -32,7 +32,7 @@ void prefPor(const char* k, int v);
 void prefReler();  // a área de jogos acabou de ser criada
 
 // ---- biblioteca
-struct Sistema { S pasta, nome, nucleo; std::set<S> exts; S icone; bool semAuto = false, port = false; };
+struct Sistema { S pasta, nome, nucleo; std::set<S> exts; S icone; bool semAuto = false, port = false, experimental = false; };
 struct Jogo {
     S caminho, nome;
     int sis = -1;
@@ -40,6 +40,19 @@ struct Jogo {
 };
 struct Entrada { int sis; int count; };
 extern std::vector<Sistema> sistemas;
+
+// ---- classificação: como o jogo roda e, à parte, se ele aparece. O padrão vem do sistemas.conf; as escolhas do jogador, do
+// arquivo .m27/classificacao, pelo caminho completo. O que vale para o jogo vence o que vale para o sistema.
+bool experimental(int sis);
+bool experimental(const Jogo& g);
+bool oculto(int sis);               // o sistema em si; um jogo dele ainda pode estar à vista
+bool oculto(const Jogo& g);
+bool visivel(const Jogo& g);        // não está oculto, ou "Mostrar ocultos" está ligado
+bool mostrarOcultos();
+bool classificar(int sis, bool exp);        // false = não gravou, e nada mudou
+bool classificar(const Jogo& g, bool exp);
+bool ocultar(int sis, bool sim);
+bool ocultar(const Jogo& g, bool sim);
 void sistemasLer();
 S nomeBase(const S& arq);       // nome do arquivo sem pasta nem extensão
 void varrer();                  // relê o cartão
@@ -65,7 +78,8 @@ bool colecaoMudar(const S& nome, const Jogo& g, bool por);
 bool fixada(const S& nome);
 bool fixar(const S& nome);
 void fixadaMover(const S& nome, int d);
-std::vector<Jogo> jogosDaColecao(const Colecao& c);
+std::vector<Jogo> jogosDaColecao(const Colecao& c);  // sem os ocultos
+int colecaoContar(const Colecao& c);                 // linhas da coleção, sem as de jogos ocultos
 bool emAlguma(const Jogo& g);
 
 std::vector<Entrada> listarSistemas(bool soColecoes);
@@ -83,15 +97,21 @@ void tempoSomar(const S& caminho, int64_t ms);
 
 // ---- saves (estados do RetroArch)
 struct Saves { bool autom = false; std::vector<int> n; };  // do mais novo ao mais antigo
-const int AUTO = -1, SEM_SAVE = -2;
+const int AUTO = -1, SEM_SAVE = -2, SEM_ORDEM = -3;
+extern const char* const SEM_ORDEM_TXT;
 const Saves& saves(const Jogo& g);
 void savesEsquecer();
 S saveArq(const Jogo& g, int n);
 S saveFoto(const Jogo& g, int n);
 S saveUltimaFoto(const Jogo& g);
+std::vector<int> saveLista(const Jogo& g);  // tudo o que se pode carregar, do mais novo ao mais antigo, com o AUTO no lugar dele
 bool saveApagar(const Jogo& g, int n);
-int saveUltimo(const Jogo& g);     // o mais novo: AUTO ou o número do espaço; SEM_SAVE se não há nenhum
-void savesRecuperar();              // ao ligar: desfaz um "abrir espaço" que a chave interrompeu
+int saveUltimo(const Jogo& g);     // o mais novo: AUTO ou o número do espaço; SEM_SAVE se não há nenhum; SEM_ORDEM se o cartão não deixou saber
+bool saveOrdemLer();               // tenta de novo ler a ordem dos saves, se ainda não deu; false = não deu
+bool saveBreve();                   // um save foi posto de lado porque o jogo saiu antes de retomar? só responde uma vez
+bool savesRecuperar();              // termina o que a chave, uma queda ou um erro do cartão interrompeu; false = ainda pendente, nada apagado
+enum SaveEstado { ESTRAGADO, INTEIRO, NAO_LIDO };  // NAO_LIDO = o cartão falhou; não diz nada sobre o save
+SaveEstado saveInteiro(const S& arq, bool fundo);  // o arquivo do save vai até o fim? fundo = lê, descomprime e confere tudo
 std::vector<Jogo> jogosComSave();
 
 // ---- imagens
@@ -101,9 +121,11 @@ S fundoArq(const Jogo& g);
 
 // ---- abrir um jogo
 enum { PLAY, RESUME, FRESH, SLOT_BASE = 10 };
-struct Comando { std::vector<S> args; bool copiou = false; int64_t autoAntes = 0; S erro; };
+struct Comando { std::vector<S> args; bool pendente = false, janela = false; S erro; };  // pendente = há save a resolver quando o jogo fechar; janela = retomada por confirmar
 Comando prepararJogo(const Jogo& g, int modo, bool continuar, bool claro);
-void jogoFechou(const Jogo& g, const Comando& c);
+bool retomadaCerta(const Jogo& g, bool pediu);  // o jogo já está no ponto salvo: o que ele gravar ao sair vale. pediu = já se sabe do pedido de saída
+bool jogoFechou(const Jogo& g, const Comando& c, bool bem);  // bem = saiu por conta própria ou a pedido, sem cair; false = save pendente
+bool jogosFirmar();           // o que foi escrito na área de jogos vai para o cartão agora
 struct Guarda { int ino = -1, para[2] = {-1, -1}; };  // durante o jogo: cada save vai para o cartão assim que é gravado
 Guarda guardaAbrir(const Jogo& g);
 void guardaFechar(Guarda& w);
@@ -111,8 +133,9 @@ void guardaFechar(Guarda& w);
 // ---- aparelho
 const int VOL_MAX = 20, BRILHO_MAX = 10;
 void aparelhoIniciar();  // reaplica volume, brilho, alto-falante e LEDs
-int volume(); void volumePor(int v);
+int volume(); void volumePor(int v);  // estes dois valem na hora, mas só vão para o cartão em ajustesGravar
 int brilho(); void brilhoPor(int v);
+void ajustesGravar();     // ao soltar o botão, abrir um jogo e desligar; sem nada novo, não faz nada
 bool falante(); void falantePor(bool b);
 bool tela95(); void tela95Por(bool b);
 bool temLeds(); bool leds(); void ledsPor(bool b);
@@ -121,7 +144,8 @@ bool naTv();              // a TV é a tela em uso (quem decide é o m27-tv)
 void trocaFeita();        // avisa o m27-tv e o m27-menu que a tela nova já está em uso
 bool bateriaLer(int& pct, bool& carregando);
 void processador(const char* modo);
-bool jogosSoLeitura(bool so);
+bool jogosSoLeitura(bool so);  // true = o kernel confirma que mudou
+std::vector<S> avisosDaPartida();  // o que a partida e o m27-menu têm a dizer, uma vez só
 std::vector<std::pair<S, S>> infoSistema(int bat, bool chg, int jogos, int nsis);
 S lerLinha(const S& arq);
 // cartão novo: o m27-inicio e o m27-preparar escrevem aqui em que ponto estão

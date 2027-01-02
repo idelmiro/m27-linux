@@ -41,7 +41,7 @@ open(D+'/ajustes','w').write('10 50 0 1\n')
 def st(d,n,l):
     os.makedirs(f'{J}/estados/{d}',exist_ok=True)
     for x in l:
-        open(f'{J}/estados/{d}/{n}.state{x}','w').write(str(x)); a.crop((600,100,920,340)).save(f'{J}/estados/{d}/{n}.state{x}.png')
+        open(f'{J}/estados/{d}/{n}.state{x}','wb').write(b'RASTATE\1MEM \x10\0\0\0%-16sEND \0\0\0\0' % str(x).encode()); a.crop((600,100,920,340)).save(f'{J}/estados/{d}/{n}.state{x}.png')
 st('gba','Golden Sun (USA, Europe)',['.auto',1]); st('snes','Chrono Trigger (USA)',['']+list(range(1,12))); st('n64','Bangai-O (Japan).z64',['.auto']); st('nds','Castlevania DS',[1])
 os.makedirs(J+'/colecoes'); open(J+'/colecoes/RPG.txt','w').write('# oi\ngba/Golden Sun (USA, Europe).gba\nSNES/Chrono Trigger (USA).sfc\ngba/nao existe.gba\n'); open(J+'/colecoes/Ação.txt','w').write('nes/Contra.nes\n')
 b=SY+'/backlight/backlight'; os.makedirs(b); open(b+'/max_brightness','w').write('10\n'); open(b+'/brightness','w').write('5\n'); open(b+'/bl_power','w').write('0\n')

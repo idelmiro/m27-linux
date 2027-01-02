@@ -8,17 +8,59 @@ mkdir -p $S; mount --move /jogos $S && mount -o remount,ro $S || echo "m27: a pa
 # a área de jogos é a partição que começa mais adiante no mesmo cartão
 A=$(for p in /sys/class/block/$D/../*/start; do read -r i <$p; p=${p%/start}; echo "$i ${p##*/}"; done | sort -n | tail -1 | cut -d' ' -f2)
 echo "/dev/$A" >$R/area-dev
+# Confere com prazo. O kernel só alimenta o watchdog sozinho por 90 s, e o m27-vigia ainda não abriu: sem isto, uma conferência
+# longa reiniciaria o console no meio e recomeçaria para sempre. No fim do prazo a área abre assim mesmo, e o menu avisa.
+# O kill -9 deixa o watchdog armado: o m27-vigia tem 30 s para assumir.
+PRAZO=${M27_PRAZO:-180}; W=; trap '[ -z "$W" ] || kill -9 $W' EXIT
+agora() { read -r u _ </proc/uptime; u=${u%.*}; }
+# Sai com 0 se terminou limpa. V: o código do verificador, ou "prazo". O arquivo conferida só nasce depois que ele saiu.
+confere() {
+	echo "m27: conferindo a area de jogos"; rm -f /run/m27/conferida
+	[ -c /dev/watchdog ] && { watchdog -F -T 30 -t 5 /dev/watchdog & W=$!; }
+	# num cartão muito estragado são milhares de linhas: no registro do kernel ficam só o começo e o fim
+	{ "$@" >$R/conferencia.log 2>&1; echo $? >$R/conferida; } &
+	agora; ate=$((u + PRAZO))
+	while [ ! -e $R/conferida ]; do
+		agora; [ $u -lt $ate ] || break
+		usleep 50000
+	done
+	{ head -n 4 $R/conferencia.log; [ $(wc -l <$R/conferencia.log) -le 4 ] || tail -n 2 $R/conferencia.log; }
+	if [ -e $R/conferida ]; then rm -f $R/conferencia.log; V=$(cat $R/conferida); echo "m27: conferencia terminou, saida $V"; return $V; fi
+	V=prazo; echo "m27: a conferencia passou de $PRAZO s e foi interrompida"; echo conferencia >>$R/avisos
+	killall -q "$1"; i=0
+	while [ ! -e $R/conferida ] && [ $i -lt 50 ]; do usleep 100000; i=$((i+1)); [ $i = 20 ] && killall -q -9 "$1"; done
+	[ -e $R/conferida ] && echo "m27: o verificador saiu" || { V=preso; echo "m27: o verificador nao saiu"; }
+	rm -f $R/conferencia.log; return 1
+}
+# A conferência do exFAT só lê (-n). O reparo automático (-y) apaga arquivos que ainda abrem: isso fica para um computador.
+confere_exfat() {
+	F=$(hexdump -s 106 -n 1 -e '1/1 "%d"' /dev/$A)   # VolumeFlags, bit 1: "não foi fechado direito"; só então vale o tempo de conferir
+	[ $((F & 2)) != 0 ] || return 0
+	if confere fsck.exfat -n /dev/$A; then
+		# nem o -n nem o kernel tiram a marca: sem isto, conferiria em toda partida. Só este bit muda, e só se está tudo certo.
+		printf "\\x$(printf %02x $((F & ~2)))" | dd of=/dev/$A bs=1 seek=106 conv=notrunc,fsync 2>/dev/null; return 0
+	fi
+	case $V in
+	prazo) ;;
+	preso) return 1 ;;   # não abre com o verificador ainda em cima do cartão
+	1|4) echo "m27: a conferencia achou erros; nada foi reparado"; echo erros >>$R/avisos ;;
+	*) echo "m27: a conferencia nao pode ser feita"; echo naoconferiu >>$R/avisos ;;
+	esac
+	return 0
+}
 abre() {
 	T=$(blkid /dev/$A | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')
 	case $T in
-	exfat)	# marca de "não foi fechado direito" (VolumeFlags, bit 1): só então vale o tempo de conferir
-		[ $(($(hexdump -s 106 -n 1 -e '1/1 "%d"' /dev/$A) & 2)) = 0 ] || { echo "m27: conferindo a area de jogos"; fsck.exfat -y /dev/$A; }
+	exfat)	confere_exfat || return 1
 		mount -t exfat -o noatime,umask=0 /dev/$A /jogos ;;
-	vfat) fsck.vfat -a /dev/$A; mount -t vfat -o noatime,utf8,umask=0 /dev/$A /jogos ;;
+	vfat) confere fsck.vfat -a /dev/$A; mount -t vfat -o noatime,utf8,umask=0 /dev/$A /jogos ;;
 	*) return 1 ;;
 	esac
 }
-if [ -f $S/preparar ]; then E=; elif abre; then exit 0; else E=abrir; fi
+if [ -f $S/preparar ]; then E=; elif abre; then exit 0; else
+	# A tela explica e só apaga a área se o jogador pedir duas vezes.
+	E=abrir; rm -f $R/avisos; echo "m27: a area de jogos nao abriu e precisa de recuperacao num computador; nada foi reparado nem apagado"
+fi
 mount -t tmpfs -o size=32m tmpfs /jogos
 { echo etapa=0; [ -n "$E" ] && echo erro=$E; } >$R/preparo
 echo "m27: area de jogos em $A: ${E:-cartao novo}"

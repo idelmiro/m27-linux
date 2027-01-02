@@ -1,8 +1,8 @@
 #!/bin/bash
 # montar-sistema.sh BASE PROGRAMAS SAIDA.sqfs [nivel]: monta o m27-jogos.sqfs (como root ou com fakeroot).
 #   BASE       raiz feita pelo Buildroot, ou um .sqfs já pronto do sistema
-#   PROGRAMAS  pasta com o que foi compilado à parte: m27-launcher e, se mudaram, m27-rede, m27-capas, m27-cabo, umtprd,
-#              wpa_supplicant, wpa_cli, rede.html, capas/ (índice), lib/modules/ (módulos do kernel),
+#   PROGRAMAS  pasta com o que foi compilado à parte: m27-launcher e, se mudaram, m27-rede, m27-capas, m27-cabo, m27-guarda, umtprd,
+#              wpa_supplicant, wpa_cli, driver/ (vídeo do N64, Dreamcast e PSP), rede.html, capas/ (índice), lib/modules/ (módulos do kernel),
 #              rtlwifi/ (firmware do Wi-Fi) e ca-certificates.crt. Com a raiz nova do Buildroot, todos são precisos
 set -euo pipefail; A=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; S=$T/raiz; P=$2
 if [ -d "$1" ]; then cp -a "$1" "$S"; else unsquashfs -n -q -d "$S" "$1" >/dev/null; fi
@@ -14,7 +14,8 @@ for f in "$S"/usr/sbin/m27-*; do head -c 2 "$f" | grep -q '#!' && rm "$f"; done;
 done
 install -m755 "$P/m27-launcher" "$S/usr/bin/m27-launcher"
 [ ! -f "$P/m27-capas" ] || install -m755 "$P/m27-capas" "$S/usr/bin/m27-capas"
-for f in m27-rede m27-cabo umtprd wpa_supplicant wpa_cli; do [ ! -f "$P/$f" ] || install -m755 "$P/$f" "$S/usr/sbin/$f"; done
+for f in m27-rede m27-cabo m27-guarda umtprd wpa_supplicant wpa_cli; do [ ! -f "$P/$f" ] || install -m755 "$P/$f" "$S/usr/sbin/$f"; done
+[ ! -d "$P/driver" ] || { rm -rf "$S/usr/lib/m27-driver"; install -d "$S/usr/lib/m27-driver"; install -m755 "$P"/driver/* "$S/usr/lib/m27-driver/"; }
 [ ! -f "$P/rede.html" ] || install -m644 "$P/rede.html" "$S/usr/share/m27/rede.html"
 [ ! -d "$P/capas" ] || { rm -rf "$S/usr/share/m27/capas"; install -d "$S/usr/share/m27/capas"; install -m644 "$P"/capas/* "$S/usr/share/m27/capas/"; }
 [ ! -d "$P/rtlwifi" ] || { install -d "$S/usr/lib/firmware/rtlwifi"; install -m644 "$P"/rtlwifi/*.bin "$S/usr/lib/firmware/rtlwifi/"; }
